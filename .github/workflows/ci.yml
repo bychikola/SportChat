@@ -1,0 +1,36 @@
+name: SportChat CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: for file in *.sh; do bash -n "$file" || exit; done
+      - run: npm test
+      - run: docker build -t sportchat-ci .
+      - name: Smoke-test the Docker image without external credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --detach --name sportchat-ci -p 127.0.0.1::3777 sportchat-ci
+          trap 'docker logs sportchat-ci; docker rm -f sportchat-ci' EXIT
+          url="http://$(docker port sportchat-ci 3777/tcp | head -n 1)"
+          for attempt in {1..25}; do
+            if curl -fsS "$url/api/healthz"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/api/healthz"
+          curl -fsS "$url/" -o /dev/null
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$url/api/readyz")" = 503

@@ -3,17 +3,11 @@
  * (см. инструкцию в server/auth.js и PLAN-PROFILE.md). */
 
 import { $, esc, toast, openModal } from './util.js';
-import { api, authToken } from './api.js';
-
-const TOKEN_KEY = 'sc_authToken';
+import { api } from './api.js';
 
 export function createProfile() {
   let user = null;
-
-  function saveToken(token) {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  }
+  localStorage.removeItem('sc_authToken');
 
   function initials(name) {
     return String(name || '?').trim().slice(0, 1).toUpperCase();
@@ -93,13 +87,8 @@ export function createProfile() {
         const payload = mode === 'register'
           ? { type, login: loginVal, password: body.querySelector('#authPass').value, name: body.querySelector('#authName').value }
           : { login: loginVal, password: body.querySelector('#authPass').value };
-        const j = await api(`/auth/${mode}`, { method: 'POST', body: payload });
-        saveToken(j.token);
-        user = j.user;
-        modal.close();
-        renderHeaderBtn();
-        toast(`Привет, ${user.name}!`, 'ok', 2800);
-        openProfileModal();
+        await api(`/auth/${mode}`, { method: 'POST', body: payload });
+        location.reload();
       } catch (e) {
         err.textContent = e.message;
         err.classList.add('show');
@@ -169,23 +158,18 @@ export function createProfile() {
       } catch (e) { toast(e.message, 'err'); }
     });
     footLogout.addEventListener('click', async () => {
-      try { await api('/auth/logout', { method: 'POST' }); } catch { /* сессия истекла */ }
-      saveToken('');
-      user = null;
-      renderHeaderBtn();
-      modal.close();
-      toast('Вы вышли из профиля', 'ok', 2400);
+      try {
+        await api('/auth/logout', { method: 'POST' });
+        location.reload();
+      } catch (e) { toast(e.message, 'err'); }
     });
   }
 
   async function boot() {
-    if (!authToken()) { renderHeaderBtn(); return; }
     try {
       const j = await api('/auth/me');
       user = j.user;
-    } catch {
-      saveToken(''); // токен истёк
-    }
+    } catch { user = null; }
     renderHeaderBtn();
   }
 
@@ -198,5 +182,5 @@ export function createProfile() {
 
   renderHeaderBtn();
 
-  return { getUser: () => user, open: async () => { await ready; user ? openProfileModal() : openAuthModal(); } };
+  return { ready, getUser: () => user, open: async () => { await ready; user ? openProfileModal() : openAuthModal(); } };
 }

@@ -1,8 +1,8 @@
 import express from 'express';
 import fs from 'node:fs';
-import { execFile } from 'node:child_process';
+import { requireUser, requireAdmin } from './access.js';
 import {
-  WORKSPACE, readSessions, deleteSession, readTranscript,
+  readSessions, deleteSession, readTranscript,
   readMcp, writeMcp, normalizeServer,
   readSkills, writeSkill, deleteSkill,
   readSettingsRaw, writeSettingsRaw, readClaudeMd, writeClaudeMd,
@@ -31,25 +31,29 @@ router.use('/match', matchRouter);
 
 router.get('/meta', (req, res) => {
   res.json({
-    workspace: WORKSPACE,
     sdkVersion: JSON.parse(fs.readFileSync(new URL('../node_modules/@anthropic-ai/claude-agent-sdk/package.json', import.meta.url), 'utf8')).version,
   });
 });
 
+router.use('/sessions', requireUser, (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
 router.get('/sessions', (req, res) => {
-  res.json(readSessions());
+  res.json(readSessions(req.user.id));
 });
 
 router.delete('/sessions/:id', (req, res) => {
-  deleteSession(req.params.id);
+  if (!deleteSession(req.user.id, req.params.id)) return res.status(404).json({ error: 'Сессия не найдена' });
   res.json({ ok: true });
 });
 
 router.get('/sessions/:id/transcript', (req, res) => {
-  const data = readTranscript(req.params.id);
+  const data = readTranscript(req.user.id, req.params.id);
   if (!data) return res.status(404).json({ error: 'История сессии не найдена' });
   res.json(data);
 });
+
+// Global runtime configuration is server-admin only. The CLI console is not exposed.
+router.use(['/config', '/plugins', '/providers', '/providers-active', '/providers-custom'], requireUser, requireAdmin, (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 /* ---------- MCP servers ---------- */
 
@@ -327,48 +331,6 @@ router.put('/config/settings', (req, res) => {
   } catch (e) {
     res.status(400).json({ error: `Некорректный JSON: ${e.message}` });
   }
-});
-
-/* ---------- CLI console (non-interactive claude commands) ---------- */
-
-const CLI_FORBIDDEN = /[;&|`$><%^!\r\n"]/;
-
-/** Tokenize a validated command line into argv (quote-aware, no shell involved afterwards). */
-function tokenize(cmdLine) {
-  const tokens = [];
-  const re = /(?:[^\s"]+|"[^"]*")+/g;
-  for (const match of cmdLine.match(re) || []) {
-    tokens.push(match.replace(/^"|"$/g, ''));
-  }
-  return tokens;
-}
-
-router.post('/cli/run', (req, res) => {
-  const cmd = String(req.body?.command || '').trim().replace(/\s+/g, ' ');
-  if (!cmd) return res.status(400).json({ error: 'Пустая команда' });
-  if (!/^claude(\s|$)/.test(cmd)) {
-    return res.status(400).json({ error: 'Разрешены только команды, начинающиеся с "claude" — например: claude mcp list' });
-  }
-  if (CLI_FORBIDDEN.test(cmd)) {
-    return res.status(400).json({ error: 'Кавычки, цепочки команд и спецсимволы запрещены' });
-  }
-  const [, ...args] = tokenize(cmd);
-  // windowsShim: on Windows `claude` is usually claude.cmd — needs shell to launch,
-  // but every argument was individually validated above (no metacharacters allowed).
-  execFile('claude', args, {
-    cwd: WORKSPACE,
-    timeout: 90_000,
-    maxBuffer: 1024 * 512,
-    shell: process.platform === 'win32',
-    windowsHide: true,
-  }, (err, stdout, stderr) => {
-    res.json({
-      ok: !err,
-      code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
-      stdout: (stdout || '').slice(-20_000),
-      stderr: (stderr || '').slice(-8_000),
-    });
-  });
 });
 
 export default router;

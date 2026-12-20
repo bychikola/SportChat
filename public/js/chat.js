@@ -792,6 +792,11 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
       }
       // неизвестная команда — уходит агенту (CLI исполняет команды плагинов сам)
     }
+    if (!ws.connected) {
+      toast('Для чата нужно войти в профиль и дождаться подключения.', 'warn');
+      S.openProfile?.();
+      return;
+    }
     $('#input').value = '';
     autoGrow();
     addUserBubble(text);
@@ -806,10 +811,6 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
       t: 'chat',
       text,
       sessionId: S.sessionId,
-      model: S.model !== 'default' ? S.model : null,
-      permissionMode: S.permMode,
-      includeUserSettings: S.includeUser,
-      plugins: S.pluginSelection || [],
     });
   }
 

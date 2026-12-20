@@ -1,10 +1,28 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { WORKSPACE, readMcp, saveSession, resolvePluginPaths, readSystemPrompt, readProviders } from './store.js';
+import path from 'node:path';
+import fs from 'node:fs';
+import { ROOT, WORKSPACE, agentHome, ownsSession, saveSession, readSystemPrompt } from './store.js';
+import { limits } from './access.js';
+import { providerConfig } from './provider-runtime.js';
+import { loadApiKey } from './sstats.js';
 
-const PERM_TIMEOUT_MS = 180_000;
+const builtinTools = ['WebSearch', 'Agent', 'Task', 'TodoWrite'];
+const statsTools = ['sstats_search_matches', 'sstats_get_match', 'sstats_match_preview_stats',
+  'sstats_season_standings', 'sstats_league_table', 'sstats_match_text_summary', 'sstats_injuries',
+  'sstats_odds', 'sstats_live_odds', 'sstats_bookmakers', 'sstats_leagues', 'sstats_teams',
+  'sstats_players', 'pari_countries', 'pari_leagues', 'pari_league', 'pari_matches', 'pari_match',
+  'pari_odds_history', 'pari_events', 'pari_teams', 'pari_market_types', 'pari_event_types'
+].map(name => 'mcp__sstats__' + name);
+const toolAllowlist = [...builtinTools, ...statsTools];
+const safeTool = name => toolAllowlist.includes(name);
 
-/** Запрос-догонялка: шлюз вернул пустой финал после инструментов. */
-const NUDGE_PROMPT = 'Продолжи. Дай финальный текстовый ответ на последний вопрос пользователя, следуя своему формату вывода (резюме → таблицы → разбор → итог с уверенностью). Не вызывай инструменты без необходимости.';
+function agentEnvironment() {
+  const keys = ['PATH', 'Path', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP',
+    'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL',
+    'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'SSTATS_API_KEY'];
+  return Object.fromEntries(keys.filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
+}
 
 /** Текущие дата/время для промптов — модель сама время не знает. */
 function nowLine() {
@@ -35,21 +53,21 @@ ${T}
     },
     scout: {
       description: 'Этап 2 конвейера: из пула выбирает достойные матчи и собирает факты — форма, кадры, мотивация, новости. Вызывать после pool.',
-      tools: ['WebSearch', 'WebFetch', 'mcp__sstats__sstats_match_preview_stats', 'mcp__sstats__sstats_missing_players', 'mcp__sstats__sstats_get_match'],
+      tools: ['WebSearch', 'mcp__sstats__sstats_match_preview_stats', 'mcp__sstats__sstats_injuries', 'mcp__sstats__sstats_get_match'],
       prompt: `Ты — скаут-аналитик SportChat.
 ${T}
 Тебе дадут пул предстоящих матчей (id, команды, время, кэфы). ЗАДАЧА: отобрать достойные для прогноза (обычно 4–8) и собрать факты.
 1. Отбор: топ-лиги и кэфы 1.15–3.5 в приоритете; кубки молодняка и товарки — только если пул беден.
-2. По каждому выбранному: sstats_match_preview_stats (форма, забито/пропущено), sstats_missing_players (кадры); WebSearch — только по 1–2 ключевым матчам (новости, ротация, мотивация), не по всем.
+2. По каждому выбранному: sstats_match_preview_stats (форма, забито/пропущено), sstats_injuries (кадры); WebSearch — только по 1–2 ключевым матчам (новости, ротация, мотивация), не по всем.
 3. Верни по каждому матчу: id, «Хозяева — Гости», время, кэф, 3–5 строк фактов (форма 5 матчей со счётами, пропускающие, мотивация). Без выводов и ставок — только факты.`,
     },
     markets: {
       description: 'Этап 3 конвейера: по шорт-листу анализирует ВСЕ рынки (тоталы, форы, обе забьют, угловые) и готовит заготовки ног. Вызывать после scout.',
-      tools: ['mcp__sstats__sstats_match_preview_stats', 'mcp__sstats__sstats_match_odds', 'mcp__sstats__sstats_get_match', 'mcp__sstats__pari_matches', 'mcp__sstats__pari_match', 'mcp__sstats__pari_market_types', 'mcp__sstats__pari_odds_history'],
+      tools: ['mcp__sstats__sstats_match_preview_stats', 'mcp__sstats__sstats_odds', 'mcp__sstats__sstats_get_match', 'mcp__sstats__pari_matches', 'mcp__sstats__pari_match', 'mcp__sstats__pari_market_types', 'mcp__sstats__pari_odds_history'],
       prompt: `Ты — маркет-аналитик SportChat (рынки и линии).
 ${T}
 Тебе дадут шорт-лист матчей с фактами формы. ЗАДАЧА: разобрать рынки, а не только победы.
-1. sstats_match_odds для каждого матча: 1X2, тоталы 1.5/2.5/3.5, форы, обе забьют, индивидуальные тоталы, угловые (если есть).
+1. sstats_odds для каждого матча: 1X2, тоталы 1.5/2.5/3.5, форы, обе забьют, индивидуальные тоталы, угловые (если есть).
 2. По каждому матчу предложи 2–4 лучших варианта ног: рынок (по-русски), кэф, вероятность по фактам, value = P×K−1.
 3. Используй разные типы рынков: двойной шанс, минусовая фора фаворита, индивидуальный тотал, ТБ/ТМ — по наилучшему value, а не по привычке к П1.
 4. Верни таблицей: матч | id | рынок | кэф | P модели | value | комментарий ≤5 слов. Без итогового прогноза — только заготовки ног.`,
@@ -82,180 +100,118 @@ ${T}
 }
 
 
-/** Tools that never require a permission prompt on top of settings-file rules. */
-const SILENT_SAFE = new Set([
-  'Read', 'Glob', 'Grep', 'WebSearch', 'TodoWrite',
-  'NotebookRead', 'ListMcpResourcesTool', 'ReadMcpResourceTool',
-]);
-
 export class ChatConnection {
-  constructor(ws) {
+  constructor(ws, { userId, reserve }) {
     this.ws = ws;
+    this.userId = userId;
+    this.reserve = reserve;
     this.busy = false;
     this.abort = null;
     this.sessionId = null;
-    this.allowedThisSession = new Set();
-    this.pendingPerms = new Map(); // toolUseID -> resolve
   }
 
   send(obj) {
-    if (process.env.SPORTCHAT_DEBUG) console.log('[ws-out]', obj.t, obj.kind || obj.subtype || '');
-    // соединение могло закрыться/обновиться в середине хода — молча пропускаем,
-    // иначе крэш процесса (падение после завершения turn)
-    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj));
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(obj));
   }
 
-  /* ---------- incoming WS messages ---------- */
+  fail(message) {
+    this.send({ t: 'error', message });
+    this.send({ t: 'done', stopped: false, failed: true });
+  }
 
   handleMessage(msg) {
-    switch (msg.t) {
-      case 'chat':
-        if (this.busy) return this.send({ t: 'busy' });
-        this.run(msg).catch((e) => this.send({ t: 'error', message: String(e?.message || e) }));
-        break;
-      case 'stop':
-        this.stop();
-        break;
-      case 'permission_response': {
-        const resolve = this.pendingPerms.get(msg.id);
-        if (resolve) {
-          this.pendingPerms.delete(msg.id);
-          resolve(msg);
-        }
-        break;
-      }
-      default:
-        break;
-    }
+    if (msg.t === 'stop') return this.stop();
+    if (msg.t !== 'chat') return;
+    if (this.busy) return this.send({ t: 'busy' });
+    this.run(msg).catch(() => this.fail('Разбор временно недоступен.'));
   }
 
-  stop() {
-    if (this.abort) this.abort.abort();
-    for (const [id, resolve] of this.pendingPerms) {
-      resolve({ action: 'deny' });
-      this.pendingPerms.delete(id);
-    }
-  }
+  stop() { this.abort?.abort(); }
 
   close() {
     this.ws = null;
-    if (this.busy) {
-      // ход дорабатывает и сохранится в историю, даже если вкладку закрыли/обновили
-      for (const [id, resolve] of this.pendingPerms) {
-        resolve({ action: 'deny' });
-        this.pendingPerms.delete(id);
-      }
-      return;
-    }
     this.stop();
   }
 
-  /* ---------- the agent run ---------- */
-
-  async run({ text, sessionId, model, permissionMode, includeUserSettings, plugins }) {
+  async run({ text, sessionId }) {
+    if (typeof text !== 'string' || !text.trim() || text.length > 12_000) {
+      return this.fail('Введи сообщение длиной от 1 до 12 000 символов.');
+    }
+    if (text.trimStart().startsWith('/')) return this.fail('Команды Claude Code недоступны в чате.');
+    if (sessionId != null && !ownsSession(this.userId, sessionId)) {
+      return this.fail('Сессия не найдена.');
+    }
+    const slot = this.reserve(this.userId);
+    if (slot.error) return this.fail(slot.error);
     this.busy = true;
+    this.sessionId = sessionId || null;
     this.abort = new AbortController();
-    const isNew = !sessionId;
-
+    const timeout = setTimeout(() => this.abort?.abort(), limits.timeoutMs);
     try {
+      const provider = providerConfig();
+      const env = agentEnvironment();
+      env.CLAUDE_CONFIG_DIR = agentHome(this.userId);
+      fs.mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true, mode: 0o700 });
+      if (provider.baseURL) env.ANTHROPIC_BASE_URL = provider.baseURL;
+      else delete env.ANTHROPIC_BASE_URL;
+      delete env.ANTHROPIC_AUTH_TOKEN;
+      delete env.ANTHROPIC_API_KEY;
+      if (provider.token) env.ANTHROPIC_AUTH_TOKEN = provider.token;
+      else if (provider.key) env.ANTHROPIC_API_KEY = provider.key;
+      const statsKey = loadApiKey();
+      if (statsKey) env.SSTATS_API_KEY = statsKey;
+      const agents = Object.fromEntries(Object.entries(buildAgents()).map(([name, agent]) => [
+        name, { ...agent, tools: agent.tools.filter(safeTool) },
+      ]));
       const options = {
         cwd: WORKSPACE,
-        // project + local: CLAUDE.md, .claude/settings.json, .claude/skills, .mcp.json
-        settingSources: includeUserSettings ? ['user', 'project', 'local'] : ['project', 'local'],
-        // штатный промпт Claude Code + профессиональная роль аналитика (SYSTEM_PROMPT.md)
-        // + текущие дата/время: модель сама их не знает (баг «матчи уже завершились»)
-        systemPrompt: { type: 'preset', preset: 'claude_code', append: `${readSystemPrompt()}\n\n${nowLine()}` },
-        // конвейер субагентов: pool → scout → markets → composer → auditor
-        agents: buildAgents(),
+        settingSources: [],
+        strictMcpConfig: true,
+        systemPrompt: { type: 'preset', preset: 'claude_code', append: `${readSystemPrompt()}
+
+${nowLine()}` },
+        agents,
         includePartialMessages: true,
-        permissionMode: permissionMode || 'default',
+        permissionMode: 'dontAsk',
+        tools: builtinTools,
+        allowedTools: toolAllowlist,
+        disallowedTools: ['mcp__sstats__sstats_account', 'mcp__sstats__emit_prediction'],
+        maxTurns: limits.maxTurns,
+        maxBudgetUsd: limits.maxBudgetUsd,
         abortController: this.abort,
-        stderr: (data) => {
-          const line = data.trim();
-          if (line) this.send({ t: 'stderr', v: line.slice(0, 500) });
-        },
-        mcpServers: {}, // real servers come from workspace/.mcp.json via settingSources
-        canUseTool: this.makePermissionHandler(),
+        env: { ...env, CLAUDE_CODE_EFFORT_LEVEL: 'high' },
+        mcpServers: { sstats: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'sstats_mcp', 'server.mjs')] } },
+        canUseTool: async (name, input) => safeTool(name)
+          ? { behavior: 'allow', updatedInput: input }
+          : { behavior: 'deny', message: 'Инструмент недоступен в общедоступном чате.' },
+        ...(provider.model ? { model: provider.model } : {}),
+        ...(sessionId ? { resume: sessionId } : {}),
       };
-      // «Полный доступ» — эквивалент claude --dangerously-skip-permissions
-      if (options.permissionMode === 'bypassPermissions') {
-        options.allowDangerouslySkipPermissions = true;
-      }
-      // Локальные плагины, выбранные в панели «Плагины»
-      const pluginPaths = resolvePluginPaths(Array.isArray(plugins) ? plugins : []);
-      if (pluginPaths.length) options.plugins = pluginPaths;
-
-      // Активный источник моделей: перекрываем base URL и ключ процесса CLI
-      const { active, providers } = readProviders();
-      if (active.provider && active.provider !== 'config') {
-        const prov = providers[active.provider];
-        if (prov?.baseURL && prov?.apiKey) {
-          options.env = {
-            ...process.env,
-            ANTHROPIC_BASE_URL: prov.baseURL,
-            ANTHROPIC_AUTH_TOKEN: prov.apiKey,
-            ANTHROPIC_API_KEY: prov.apiKey,
-          };
-          if (active.model) options.model = active.model;
-        } else {
-          this.send({ t: 'stderr', v: `Источник «${active.provider}» не настроен (нет ключа) — используется конфиг workspace` });
-        }
-      } else if (model && model !== 'default') {
-        // Алиасы (sonnet/opus/haiku) резолвит сам CLI через env-маппинги пользователя —
-        // не навязываем их, иначе конфликт с текущим шлюзом (DeepSeek/OpenRouter/…).
-        // Явные полные id (с «/» или deepseek-*) передаём как есть.
-        if (model.includes('/') || /^deepseek-/i.test(model)) {
-          options.model = model;
-        }
-      }
-      if (sessionId) options.resume = sessionId;
-
-      // reasoning effort: высокий для всех прогонов (env поддерживается CLI)
-      options.env = {
-        ...(options.env ?? process.env),
-        CLAUDE_CODE_EFFORT_LEVEL: 'high',
-        MAX_THINKING_TOKENS: '31999',
+      const save = (id, model) => {
+        if (this.sessionId && this.sessionId !== id) return false;
+        if (!saveSession(this.userId, id, text.slice(0, 80), model, { create: !sessionId })) return false;
+        this.sessionId = id;
+        return true;
       };
-
-      const turnStart = Date.now();
-      // текст сообщения в логи НЕ пишем — это PII пользователя, только длину
-      console.log(`[turn] старт: длина=${text.length} session=${sessionId || 'новый'} mode=${options.permissionMode}`);
-
-      const first = await this.consume(text, options, false);
-
-      // Некоторые шлюзы (OpenRouter) иногда завершают ход ПУСТЫМ финальным
-      // сообщением после инструментов. Просим модель продолжить — один раз.
-      const needNudge = first.result?.subtype === 'success'
-        && !first.sawText && first.usedTools
-        && !this.abort.signal.aborted;
-
-      if (needNudge && this.sessionId) {
-        console.log('[turn] пустой финал после инструментов — догенерация');
-        this.send({ t: 'nudge' });
-        await this.consume(NUDGE_PROMPT, { ...options, resume: this.sessionId }, true);
-      }
-
-      if (this.sessionId) {
-        saveSession(this.sessionId, text.slice(0, 80), model && model !== 'default' ? model : null);
-      }
-      const secs = ((Date.now() - turnStart) / 1000).toFixed(1);
-      console.log(`[turn] завершён за ${secs}с, текст=${first.sawText ? 'да' : 'НЕТ'}, инструменты=${first.usedTools ? 'да' : 'нет'}, subtype=${first.result?.subtype || '?'}`);
-      this.send({ t: 'done', stopped: false });
-    } catch (err) {
-      const aborted = this.abort?.signal.aborted ||
-        /abort/i.test(String(err?.name)) || /abort/i.test(String(err?.message));
-      if (aborted) {
-        if (this.sessionId) saveSession(this.sessionId, text.slice(0, 80), null);
-        console.log('[turn] прерван пользователем');
+      const result = await this.consume(text, options, save);
+      if (this.abort.signal.aborted) {
         this.send({ t: 'done', stopped: true });
+      } else if (result.result?.subtype !== 'success') {
+        this.fail('Разбор не завершился. Проверь доступность источников или попробуй более короткий запрос.');
       } else {
-        console.error('[turn] ОШИБКА:', sanitizeLog(err?.message?.slice(0, 300)));
-        this.send({ t: 'error', message: cleanError(err) });
-        this.send({ t: 'done', stopped: false, failed: true });
+        this.send({ t: 'done', stopped: false });
+      }
+    } catch (err) {
+      if (this.abort.signal.aborted) this.send({ t: 'done', stopped: true });
+      else {
+        console.error('[turn] error:', err?.name || 'Error');
+        this.fail('Разбор временно недоступен.');
       }
     } finally {
+      clearTimeout(timeout);
       this.busy = false;
       this.abort = null;
+      slot.release();
     }
   }
 
@@ -263,7 +219,7 @@ export class ChatConnection {
    * Прогоняет один query() и пересылает все события в браузер.
    * Возвращает {sawText, usedTools, result} — для детекта пустого ответа.
    */
-  async consume(promptText, options, nudged) {
+  async consume(promptText, options, save) {
     const state = { sawText: false, usedTools: false, result: null };
     const q = query({ prompt: promptText, options });
 
@@ -272,7 +228,7 @@ export class ChatConnection {
       switch (m.type) {
         case 'system':
           if (m.subtype === 'init') {
-            this.sessionId = m.session_id;
+            if (!save(m.session_id, m.model)) throw new Error('Session ownership changed');
             this.send({
               t: 'init',
               sessionId: m.session_id,
@@ -342,8 +298,7 @@ export class ChatConnection {
             numTurns: m.num_turns,
             costUsd: m.total_cost_usd ?? null,
             usage: m.usage ? { input: m.usage.input_tokens, output: m.usage.output_tokens } : null,
-            errors: m.errors || [],
-            nudged: !!nudged,
+            errors: [],
           });
           break;
 
@@ -389,44 +344,6 @@ export class ChatConnection {
     }
   }
 
-  /** canUseTool callback — routes prompts to the browser as approval cards. */
-  makePermissionHandler() {
-    return async (toolName, input, ctx) => {
-      if (SILENT_SAFE.has(toolName) || this.allowedThisSession.has(toolName)) {
-        return { behavior: 'allow', updatedInput: input };
-      }
-      const id = ctx?.toolUseID || `perm_${Math.random().toString(36).slice(2)}`;
-      const decision = await new Promise((resolve) => {
-        this.pendingPerms.set(id, resolve);
-        this.send({ t: 'permission_request', id, tool: toolName, input });
-        const timer = setTimeout(() => {
-          if (this.pendingPerms.has(id)) {
-            this.pendingPerms.delete(id);
-            resolve({ action: 'timeout' });
-          }
-        }, PERM_TIMEOUT_MS);
-        ctx?.signal?.addEventListener('abort', () => {
-          clearTimeout(timer);
-          if (this.pendingPerms.has(id)) {
-            this.pendingPerms.delete(id);
-            resolve({ action: 'aborted' });
-          }
-        }, { once: true });
-      });
-
-      if (decision.action === 'allow_always') {
-        this.allowedThisSession.add(toolName);
-        return { behavior: 'allow', updatedInput: input };
-      }
-      if (decision.action === 'allow_once') {
-        return { behavior: 'allow', updatedInput: decision.updatedInput || input };
-      }
-      const reason = decision.action === 'timeout'
-        ? 'SportChat: время на подтверждение истекло'
-        : 'SportChat: действие отклонено пользователем';
-      return { behavior: 'deny', message: reason, interrupt: false };
-    };
-  }
 }
 
 function summarizeContent(content) {
@@ -449,18 +366,4 @@ function sanitizeLog(s) {
     .replace(/sk-[A-Za-z0-9]{8,}/g, 'sk-***')
     .replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi, '$1***')
     .replace(/[?&][^\s"'<>]+/g, '?***');
-}
-
-function cleanError(err) {
-  const raw = String(err?.message || err);
-  if (/not authenticated|API key|login/i.test(raw)) {
-    return 'Claude Code не авторизован. Запусти в терминале `claude` и войди в аккаунт.';
-  }
-  if (/ECONNREFUSED|fetch failed|network/i.test(raw)) {
-    return 'Сетевая ошибка при обращении к API. Проверь подключение к интернету.';
-  }
-  if (/exited with code 1/i.test(raw)) {
-    return 'Claude Code завершился с ошибкой: вероятно, модель не поддерживается текущим шлюзом или исчерпан баланс ключа. Проверь «источник моделей» на табло (например: DeepSeek-шлюз принимает только deepseek-v4-pro / deepseek-v4-flash).';
-  }
-  return raw.slice(0, 800);
 }

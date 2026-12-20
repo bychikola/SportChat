@@ -1,13 +1,7 @@
 /* REST + WebSocket транспорт */
 
-export function authToken() {
-  return localStorage.getItem('sc_authToken') || '';
-}
-
 export async function api(path, { method = 'GET', body, signal } = {}) {
   const headers = body !== undefined ? { 'Content-Type': 'application/json' } : {};
-  const token = authToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`/api${path}`, {
     method,
     headers, signal,
@@ -17,7 +11,7 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
   try {
     data = await res.json();
   } catch { /* пустой ответ */ }
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -28,7 +22,14 @@ export function connectWs({ onMessage, onState }) {
   let retry = 0;
   let wasConnected = false;
 
-  const open = () => {
+  const open = async () => {
+    if (closedByUser) return;
+    try { await api('/auth/me'); } catch (e) {
+      onState(false, false, e.status === 401 ? 'login' : 'offline');
+      if (!closedByUser && e.status !== 401) setTimeout(open, 5000);
+      return;
+    }
+    if (closedByUser) return;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.onopen = () => {
@@ -42,8 +43,9 @@ export function connectWs({ onMessage, onState }) {
         onMessage(JSON.parse(e.data));
       } catch { /* мусорный кадр */ }
     };
-    ws.onclose = () => {
-      onState(false);
+    ws.onclose = (e) => {
+      onState(false, false, e.code === 1008 ? 'login' : 'offline');
+      if (e.code === 1008) return;
       if (closedByUser) return;
       retry += 1;
       setTimeout(open, Math.min(800 * retry, 5000));
@@ -54,6 +56,7 @@ export function connectWs({ onMessage, onState }) {
   open();
 
   return {
+    get connected() { return ws?.readyState === WebSocket.OPEN; },
     send(obj) {
       if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
     },
