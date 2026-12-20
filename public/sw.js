@@ -2,7 +2,7 @@
  * Стратегия: сеть в приоритете (данные всегда свежие), кэш — как офлайн-фолбэк
  * для оболочки (index/css/js/иконки). API и WebSocket никогда не кэшируются. */
 
-const VERSION = 'v10';
+const VERSION = 'v11';
 const CACHE = `sportchat-${VERSION}`;
 const CORE = [
   '/',

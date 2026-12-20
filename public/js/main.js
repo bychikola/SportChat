@@ -104,13 +104,18 @@ const wsApi = connectWs({
       rail.cliLog(`[client] ошибка обработки ${msg.t}: ${e.message}`, 'err');
     }
   },
-  onState(connected) {
+  onState(connected, _first, reason) {
     const el = $('#sbConn');
     el.innerHTML = connected
       ? '<span class="sb-led sb-led-ok"></span> подключено'
-      : '<span class="sb-led sb-led-off"></span> соединение потеряно';
+      : reason === 'login'
+        ? '<span class="sb-led sb-led-off"></span> войди для чата'
+        : '<span class="sb-led sb-led-off"></span> чат не подключён';
     if (!connected && S.busy) {
       chat?.stopTurnTimer?.();
+      S.busy = false;
+      $('#sendBtn').disabled = false;
+      $('#stopBtn').hidden = true;
       setStatus('ready');
     }
   },
@@ -140,6 +145,15 @@ const feed = createFeed();
 const stats = createStats();
 const coupons = createCoupons();
 const profile = createProfile();
+S.openProfile = () => profile.open();
+profile.ready.then(() => {
+  const admin = profile.getUser()?.admin;
+  for (const el of document.querySelectorAll('[data-open="settings"], [data-tab="plugins"], [data-tab="mcp"], [data-tab="skills"]')) {
+    if (!admin) el.style.display = 'none';
+  }
+  if (!admin) $('#modelBtn')?.setAttribute('disabled', '');
+});
+for (const el of document.querySelectorAll('[data-open="cli"], [data-tab="cli"], #addMarketplaceBtn')) el.style.display = 'none';
 
 /* ══════════ Сайдбар: разделы (концепт-редизайн) + бейджи ══════════ */
 // вьюхи взаимоисключающие; повторный клик по активному разделу → назад в чат
@@ -625,7 +639,9 @@ async function loadSessions() {
       return;
     }
     list.replaceChildren(...sessions.map(renderSession));
-  } catch { /* сервер мог перезапуститься */ }
+  } catch (e) {
+    $('#sessionList').textContent = e.status === 401 ? 'Войди, чтобы увидеть свои разборы.' : 'История временно недоступна.';
+  }
 }
 
 function renderSession(sess) {

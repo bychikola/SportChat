@@ -1,6 +1,5 @@
 /* Аутентификация пользователей: почта или телефон + пароль (scrypt).
- * Токен сессии (30 дней) хранится на клиенте в localStorage и ходит
- * в заголовке Authorization: Bearer.
+ * Сессия браузера хранится в HttpOnly cookie. Для API также поддержан Bearer.
  *
  * Хранилище: Supabase Postgres (server/db.js), если заданы SUPABASE_URL и
  * SUPABASE_SERVICE_ROLE_KEY; иначе — локальные JSON-файлы (data/*.json).
@@ -19,13 +18,12 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { DATA_DIR } from './store.js';
 import { db, isConfigured } from './db.js';
 
 const router = express.Router();
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const USERS_FILE = path.join(HERE, '..', 'data', 'users.json');
-const SESSIONS_FILE = path.join(HERE, '..', 'data', 'auth-sessions.json');
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'auth-sessions.json');
 const SESSION_TTL_MS = 30 * 24 * 3600_000;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -45,6 +43,7 @@ function publicUser(u) {
     avatarColor: u.avatar_color ?? u.avatarColor ?? 'a',
     createdAt: u.created_at ?? u.createdAt,
     premium: !!u.premium,
+    admin: isAdmin(u),
   };
 }
 
@@ -131,7 +130,8 @@ async function createSession(token, userId) {
 
 async function deleteSession(token) {
   if (useSupabase) {
-    await db().from('auth_sessions').delete().eq('token', token);
+    const { error } = await db().from('auth_sessions').delete().eq('token', token);
+    if (error) throw new Error(error.message);
     return;
   }
   const sessions = readJson(SESSIONS_FILE, { sessions: {} });
@@ -170,10 +170,35 @@ function writeJson(file, data) {
 
 /* ── middleware ───────────────────────────────────────────────── */
 
-export async function authUser(req) {
+const SESSION_COOKIE = 'sportchat_session';
+const adminIds = new Set((process.env.SPORTCHAT_ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean));
+export const isAdmin = user => !!user && adminIds.has(user.id);
+
+function sessionToken(req, cookieOnly = false) {
   const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  return userByToken(token);
+  if (!cookieOnly && header.startsWith('Bearer ')) {
+    const token = header.slice(7);
+    return /^[a-f0-9]{64}$/.test(token) ? token : null;
+  }
+  const cookie = (req.headers.cookie || '').split(';').map(s => s.trim())
+    .find(s => s.startsWith(SESSION_COOKIE + '='));
+  const token = cookie?.slice(SESSION_COOKIE.length + 1);
+  return /^[a-f0-9]{64}$/.test(token || '') ? token : null;
+}
+
+function cookieOptions(req) {
+  return { httpOnly: true, sameSite: 'strict', path: '/',
+    secure: process.env.SPORTCHAT_SECURE_COOKIES === '1' || !!req.secure ||
+      req.headers['x-forwarded-proto'] === 'https' };
+}
+
+export async function authUser(req, { cookieOnly = false } = {}) {
+  return userByToken(sessionToken(req, cookieOnly));
+}
+
+function replySession(req, res, token, user) {
+  res.cookie(SESSION_COOKIE, token, { ...cookieOptions(req), maxAge: SESSION_TTL_MS });
+  res.set('Cache-Control', 'no-store').json({ ok: true, user: publicUser(user) });
 }
 
 function normalizeLogin(type, login) {
@@ -202,7 +227,7 @@ router.post('/register', async (req, res) => {
     const user = await insertUser({ provider: type, login, name, passHash: hashPassword(password, salt), salt });
     const token = crypto.randomBytes(32).toString('hex');
     await createSession(token, user.id);
-    res.json({ ok: true, token, user: publicUser(user) });
+    replySession(req, res, token, user);
   } catch (e) {
     res.status(e.message.includes('уже зарегистрирован') ? 409 : 500).json({ error: e.message });
   }
@@ -221,7 +246,7 @@ router.post('/login', async (req, res) => {
     if (!ok) return res.status(401).json({ error: 'Неверный пароль' });
     const token = crypto.randomBytes(32).toString('hex');
     await createSession(token, user.id);
-    res.json({ ok: true, token, user: publicUser(user) });
+    replySession(req, res, token, user);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -229,17 +254,25 @@ router.post('/login', async (req, res) => {
 
 /** Выход */
 router.post('/logout', async (req, res) => {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (token) await deleteSession(token);
-  res.json({ ok: true });
+  try {
+    const tokens = new Set([sessionToken(req), sessionToken(req, true)]);
+    for (const token of tokens) if (token) await deleteSession(token);
+    res.clearCookie(SESSION_COOKIE, cookieOptions(req));
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ error: 'Не удалось закрыть сессию. Повтори попытку.' });
+  }
 });
 
 /** Текущий пользователь */
 router.get('/me', async (req, res) => {
-  const user = await authUser(req);
-  if (!user) return res.status(401).json({ error: 'Не авторизован' });
-  res.json({ ok: true, user: publicUser(user) });
+  try {
+    const user = await authUser(req);
+    if (!user) return res.status(401).json({ error: 'Не авторизован' });
+    res.set('Cache-Control', 'no-store').json({ ok: true, user: publicUser(user) });
+  } catch {
+    res.status(503).json({ error: 'Вход временно недоступен' });
+  }
 });
 
 /** Смена имени */
