@@ -108,7 +108,7 @@ export function createProfile() {
       }
     };
     submitBtn.addEventListener('click', submit);
-    loginInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    loginInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) submit(); });
     // клавиатура под ввод: «+» → телефонная, иначе — с @
     loginInput.addEventListener('input', () => {
       loginInput.inputMode = loginInput.value.startsWith('+') ? 'tel' : 'email';

@@ -1,8 +1,9 @@
 /* «Мои купоны» (PLAN-COUPONS К2): ставки пользователя в реальном времени —
  * live-счёт/минута, досрочный расчёт, цвета статусов как в БК.
  * Данные: /api/predictions (экспрессы) + /api/signals (одиночные). Поллинг 20с. */
-import { $, esc, icon } from './util.js';
+import { $, esc, icon, toast } from './util.js';
 import { api } from './api.js';
+import { oddText } from './livefilters.js';
 
 const COUPON_STATUS = {
   pending: ['В РАБОТЕ', 'run'],
@@ -24,7 +25,15 @@ export function createCoupons() {
   let timer = null;
 
   const isOpen = () => document.body.classList.contains('coupons-open');
-  function open() {
+  let savedId = null;
+  function open(id = null) {
+    savedId = id;
+    if (savedId) {
+      filter = 'all';
+      document.querySelectorAll('#couponsView .cp-filters .feed-filter')
+        .forEach(b => b.classList.toggle('active', b.dataset.f === 'all'));
+      toast('Live-ставка добавлена в «Мои купоны»', 'ok', 2800);
+    }
     $('#couponsView').hidden = false;
     document.body.classList.add('coupons-open');
     document.body.classList.remove('feed-open', 'events-open', 'stats-open', 'side-open');
@@ -45,7 +54,7 @@ export function createCoupons() {
   }
   function stopPolling() { if (timer) { clearInterval(timer); timer = null; } }
 
-  const fmtMoney = (n) => `${Number(n).toLocaleString('ru-RU')} ₽`;
+  const fmtMoney = (n) => `${Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`;
 
   function legRow(l, type) {
     const st = l.status || 'pending';
@@ -63,32 +72,34 @@ export function createCoupons() {
         <svg><use href="#${st === 'won' ? 'i-check' : st === 'lost' ? 'i-x' : st === 'live' ? 'i-bolt' : 'i-clock'}"/></svg>
         <span class="cp-leg-match">${esc(l.match)}<small>${esc(l.market)}</small></span>
         ${score}
-        <span class="cp-leg-odds">${l.odds}</span>
+        <span class="cp-leg-odds">${oddText(Number(l.odds))}</span>
         <span class="cp-leg-st"><span class="st st-${cls}">${label}</span>${presumed}</span>
       </div>`;
   }
 
   function couponCard(c) {
     const [label, cls] = COUPON_STATUS[c.status] || COUPON_STATUS.pending;
-    const payout = c.amount && c.status === 'won' ? fmtMoney(c.amount * c.odds) : null;
+    const active = ['live','pending'].includes(c.status);
+    const payout = c.amount && (active || c.status === 'won') ? fmtMoney(c.amount * c.odds) : null;
     const lostNote = c.status === 'lost' && c.amount ? 'возврат 0 ₽' : '';
     return `
-      <div class="coupon-card st-${cls} notch">
+      <div class="coupon-card st-${cls} notch${c.source === 'live' ? ' cp-recorded' : ''}${savedId === c.id ? ' cp-saved' : ''}">
         <div class="cp-head">
           <svg><use href="#i-ticket"/></svg>
-          <b>${c.type === 'express' ? 'ЭКСПРЕСС' : 'ОДИНОЧНАЯ'} · ${esc(c.id ? c.id.slice(0, 18) : '')}</b>
+          <b>${c.source === 'live' ? 'СТАВКА' : c.type === 'express' ? 'ЭКСПРЕСС' : 'ОДИНОЧНАЯ'} · ${esc(c.id ? c.id.slice(0, 18) : '')}</b>
           <span class="st st-${cls} ${c.status === 'live' ? 'cp-live-pulse' : ''}">${label}</span>
         </div>
         <div class="cp-body">
           ${c.legs.map((l) => legRow(l, c.type)).join('')}
         </div>
         <div class="cp-foot">
-          <span>Кэф <b>${c.odds}x</b></span>
+          <span>Кэф <b>${oddText(Number(c.odds))}</b></span>
           ${c.amount ? `<span>Сумма <b>${fmtMoney(c.amount)}</b></span>` : ''}
-          ${payout ? `<span class="cp-payout ok">Выплата <b>${payout}</b></span>` : ''}
+          ${payout ? `<span class="cp-payout ok">${active ? 'Возможная выплата' : 'Выплата'} <b>${payout}</b></span>` : ''}
+          ${c.placed ? `<span>При записи <b>${esc(c.placed.score)} · ${esc(c.placed.minute)}′</b> · ${esc(c.placed.source)}</span>` : ''}
           ${lostNote ? `<span class="cp-payout err">${lostNote}</span>` : ''}
           <span class="cp-date">${esc((c.createdAt || '').slice(0, 10))}</span>
-          ${c.status === 'lost' ? `<button class="btn-secondary notch-sm cp-review" data-id="${esc(c.id)}" title="AI объяснит, почему модель ошиблась">🧠 Разбор ошибки</button>` : ''}
+          ${c.status === 'lost' ? `<button class="btn-secondary notch-sm cp-review" data-id="${esc(c.id)}" title="Разобрать причины ошибки в чате">Разбор ошибки</button>` : ''}
         </div>
       </div>`;
   }
@@ -96,7 +107,7 @@ export function createCoupons() {
   function render(payload) {
     const { expressCoupons, singleCoupons } = payload;
     const all = [
-      ...expressCoupons.map((p) => ({ ...p, type: 'express' })),
+      ...expressCoupons.map((p) => ({ ...p, type: (p.legs || []).length > 1 ? 'express' : 'single' })),
       ...singleCoupons.map((s) => ({
         id: s.id.slice(0, 8), type: 'single', status: s.status, odds: s.odds,
         amount: s.amount, createdAt: s.createdAt,
@@ -119,7 +130,12 @@ export function createCoupons() {
 
     $('#couponsList').innerHTML = list.length
       ? list.map(couponCard).join('')
-      : '<div class="empty-note">Купонов пока нет. Принимай прогнозы в чате или ленте — они появятся здесь и будут отслеживаться в реальном времени.</div>';
+      : '<div class="empty-note">Купонов пока нет. Запиши ставку в Live или прими прогноз в чате — они появятся здесь и будут отслеживаться в реальном времени.</div>';
+    const saved = $('#couponsList .cp-saved');
+    if (saved) {
+      saved.scrollIntoView({ block: 'nearest' });
+      savedId = null;
+    }
     // L5: разбор ошибки — автозапрос в чат с фактами купона
     document.querySelectorAll('.cp-review').forEach((b) => {
       b.addEventListener('click', () => {
@@ -127,7 +143,7 @@ export function createCoupons() {
         if (!coupon) return;
         const legsTxt = coupon.legs.map((l) =>
           `• ${l.match} — ${l.market} @ ${l.odds} — ${l.status === 'won' ? 'зашло' : 'не зашло'}${l.score ? ` (финал ${l.score})` : ''}`).join('\n');
-        const q = `🧠 Разбор ошибки модели: купон ${coupon.id} (кэф ${coupon.odds}x) не зашёл.
+        const q = `Разбор ошибки модели: купон ${coupon.id} (кэф ${coupon.odds}x) не зашёл.
 Ноги:
 ${legsTxt}
 

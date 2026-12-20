@@ -6,7 +6,8 @@ import { createChat } from './chat.js';
 import { createRail } from './rail.js';
 import { createSettings } from './settings.js';
 import { createEvents } from './events.js';
-import { createFeed } from './feed.js';
+import { createFeed, teamBadge } from './feed.js';
+import { initChatStart } from './chatstart.js';
 import { createStats } from './stats.js';
 import { createCoupons } from './coupons.js';
 import { createProfile } from './profile.js';
@@ -41,7 +42,8 @@ const S = {
 const led = $('#led');
 const statusLabel = $('#statusLabel');
 
-function setStatus(kind, label) {
+function setStatus(kind, label = '') {
+  statusLabel.parentElement.hidden = kind === 'ready';
   led.className = `led ${
     kind === 'busy' ? 'led-busy'
       : kind === 'tool' ? 'led-tool'
@@ -51,6 +53,7 @@ function setStatus(kind, label) {
 }
 
 function updateTablo() {
+  $('.tablo-center').toggleAttribute('data-empty', !(S.liveOutTokens || S.tokensOut || S.cost || S.turnsTotal));
   $('#mTokens').textContent = S.liveOutTokens > 0
     ? `↑ ${fmtInt(S.liveOutTokens)}`
     : fmtInt(S.tokensOut);
@@ -108,7 +111,7 @@ const wsApi = connectWs({
       : '<span class="sb-led sb-led-off"></span> соединение потеряно';
     if (!connected && S.busy) {
       chat?.stopTurnTimer?.();
-      setStatus('ready', 'ГОТОВ');
+      setStatus('ready');
     }
   },
 });
@@ -150,12 +153,12 @@ function closeAllViews() {
 function syncNav() {
   const cls = document.body.classList;
   const anyView = VIEW_CLASSES.some((c) => cls.contains(c));
-  const navOfKey = { feed: 'events', coupons: 'tracker', stats: 'stats', fav: 'fav', events: 'events' };
+  const navOfKey = { live: 'live', feed: 'events', coupons: 'tracker', stats: 'stats', fav: 'fav', events: 'events' };
   document.querySelectorAll('.side-nav .nav-item').forEach((b) => {
     b.classList.toggle('active', anyView && navOfKey[lastViewKey] === b.dataset.nav);
   });
   if (bottomNav) {
-    const bnKey = lastViewKey === 'feed' || lastViewKey === 'fav' ? 'events'
+    const bnKey = lastViewKey === 'live' ? 'live' : lastViewKey === 'feed' || lastViewKey === 'fav' ? 'events'
       : lastViewKey === 'coupons' ? 'tracker'
       : lastViewKey === 'stats' ? 'stats' : 'chat';
     bottomNav.querySelectorAll('button').forEach((x) => {
@@ -167,7 +170,6 @@ function syncNav() {
 
 function showView(key, open) {
   // повторный клик по уже открытому разделу — сворачиваем в чат
-  console.error('[nav] show', key, '| last=', lastViewKey, '| has=', document.body.classList.contains(VIEW_CLASS_OF[key]));
   if (lastViewKey === key && document.body.classList.contains(VIEW_CLASS_OF[key])) {
     closeAllViews();
     lastViewKey = 'chat';
@@ -181,20 +183,29 @@ function showView(key, open) {
   syncNav();
 }
 
-const VIEW_CLASS_OF = { feed: 'feed-open', events: 'events-open', coupons: 'coupons-open', stats: 'stats-open' };
+const VIEW_CLASS_OF = { live: 'feed-open', feed: 'feed-open', fav: 'feed-open', events: 'events-open', coupons: 'coupons-open', stats: 'stats-open' };
 
 document.querySelectorAll('.side-nav .nav-item').forEach((b) => {
   b.addEventListener('click', () => {
     const nav = b.dataset.nav;
+    if (nav === 'live') showView('live', () => feed.open({ live: true }));
     if (nav === 'events') showView('feed', () => feed.open());
     if (nav === 'tracker') showView('coupons', () => coupons.open());
     if (nav === 'stats') showView('stats', () => stats.open());
-    if (nav === 'fav') {
-      // избранное живёт на странице матчей — включаем фильтр «только избранное»
-      localStorage.setItem('sc_favOnly', '1');
-      showView('fav', () => eventsView.open());
-    }
+    if (nav === 'fav') showView('fav', () => feed.open({ favorites: true }));
   });
+});
+
+document.addEventListener('sc:coupon-saved', ({ detail }) => showView('coupons', () => coupons.open(detail)));
+document.addEventListener('sc:live', ({ detail }) => showView('live', () => feed.open({ live: true, id: detail })));
+
+// «События» в шапке открывает новый матч-центр
+document.addEventListener('sc:open-match-center', () => showView('feed', () => feed.open()));
+// возврат из раздела в чат (вызывается из матч-центра)
+document.addEventListener('sc:go-chat', () => {
+  closeAllViews();
+  lastViewKey = 'chat';
+  syncNav();
 });
 
 function refreshSideBadges() {
@@ -204,6 +215,8 @@ function refreshSideBadges() {
     try {
       if (JSON.parse(localStorage.getItem('sc_favTeam') || 'null')) fav++;
       if (JSON.parse(localStorage.getItem('sc_favLeague') || 'null')) fav++;
+      const arr = JSON.parse(localStorage.getItem('sc_favMatches') || '[]');
+      if (Array.isArray(arr)) fav += arr.length;
     } catch { /* битый JSON — не страшно */ }
     navFav.hidden = fav === 0;
     navFav.textContent = fav;
@@ -224,16 +237,20 @@ function refreshSideBadges() {
   }
 }
 refreshSideBadges();
+document.addEventListener('sc:badges-refresh', refreshSideBadges);
 
-/* глобальный поиск в шапке: Enter — текст уходит в разбор */
+/* глобальный поиск в шапке: в матч-центре фильтрует карточки, в чате — текст уходит в разбор */
 $('#globalSearch')?.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
+  if (feed.isOpen()) { e.preventDefault(); e.target.blur(); return; }
   const q = e.target.value.trim();
   if (!q) return;
   const input = $('#input');
   input.value = q;
   input.dispatchEvent(new Event('input'));
-  eventsView.close();
+  closeAllViews();
+  lastViewKey = 'chat';
+  syncNav();
   document.body.classList.remove('side-open');
   input.focus();
   e.target.value = '';
@@ -246,6 +263,7 @@ if (bottomNav) {
     b.addEventListener('click', () => {
       const nav = b.dataset.nav;
       if (nav === 'chat') { closeAllViews(); lastViewKey = 'chat'; syncNav(); }
+      if (nav === 'live') showView('live', () => feed.open({ live: true }));
       if (nav === 'events') showView('feed', () => feed.open());
       if (nav === 'tracker') showView('coupons', () => coupons.open());
       if (nav === 'profile') profile.open();
@@ -479,7 +497,7 @@ async function wireModelMenu(data) {
     if (v) selectModel(act.provider, v);
   });
   customInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); const v = e.target.value.trim(); if (v) selectModel(act.provider, v); }
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); const v = e.target.value.trim(); if (v) selectModel(act.provider, v); }
   });
 
   // ключ встроенного источника
@@ -595,15 +613,7 @@ $('#stopBtn').addEventListener('click', () => {
 
 /* Режим прав и глобальный конфиг управляются в «Настройках движка» (settings.js) */
 
-/* ══════════ подсказки-чипсы ══════════ */
-$$('.chip[data-prompt]').forEach((chip) => {
-  chip.addEventListener('click', () => {
-    const input = $('#input');
-    input.value = chip.dataset.prompt;
-    input.focus();
-    input.dispatchEvent(new Event('input'));
-  });
-});
+initChatStart(teamBadge);
 
 /* ══════════ история сессий ══════════ */
 async function loadSessions() {
@@ -676,6 +686,9 @@ $('#refreshSessions').addEventListener('click', loadSessions);
 /* ══════════ новый разбор ══════════ */
 function newChat() {
   if (S.busy) wsApi.send({ t: 'stop' });
+  closeAllViews();
+  lastViewKey = 'chat';
+  syncNav();
   S.sessionId = null;
   S.cost = 0;
   S.tokensIn = 0;
@@ -687,7 +700,7 @@ function newChat() {
   rail.clearEpisodes();
   $('#ucSession').hidden = true;
   updateTablo();
-  setStatus('ready', 'ГОТОВ');
+  setStatus('ready');
   document.body.classList.remove('side-open');
   loadSessions();
 }
@@ -722,6 +735,12 @@ $('.brand').addEventListener('click', () => {
 });
 
 /* ══════════ старт ══════════ */
+function syncLiveLink() {
+  if (location.hash === '#live' && $('#liveCenter').hidden) document.dispatchEvent(new CustomEvent('sc:live'));
+}
+window.addEventListener('hashchange', syncLiveLink);
+syncLiveLink();
+
 (async function boot() {
   try {
     S.meta = await api('/meta');
@@ -745,10 +764,10 @@ $('.brand').addEventListener('click', () => {
   updateTabloModelLabel();
   updateTablo();
   updateEngineInfo();
-  setStatus('ready', 'ГОТОВ');
+  setStatus('ready');
 
   // автостарт сессии не нужен — ждём первый вопрос
-  $('#input').focus();
+  if (lastViewKey === 'chat' && document.activeElement === document.body && matchMedia('(pointer: fine)').matches) $('#input').focus({ preventScroll: true });
 })();
 
 // отладочный доступ

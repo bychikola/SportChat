@@ -103,20 +103,41 @@ export function rejectReasons(onPick) {
   document.getElementById('modalRoot').appendChild(ov);
 }
 
+/** Удержание фокуса внутри контейнера (Tab / Shift+Tab). Возвращает cleanup. */
+export function trapFocus(container) {
+  const sel = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const getItems = () => [...container.querySelectorAll(sel)].filter((el) => el.getClientRects().length > 0);
+  const onKey = (e) => {
+    if (e.key !== 'Tab') return;
+    const items = getItems();
+    if (!items.length) { e.preventDefault(); return; }
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault(); first.focus();
+    }
+  };
+  container.addEventListener('keydown', onKey);
+  return () => container.removeEventListener('keydown', onKey);
+}
+
 /* ── модалки ── */
 export function openModal({ title, sub = '', wide = false, body, foot = [] }) {
   closeModal();
+  const prevFocus = document.activeElement;
   const root = $('#modalRoot');
   const overlay = document.createElement('div');
   overlay.className = 'overlay';
   overlay.innerHTML = `
-    <div class="modal ${wide ? 'modal-lg' : ''} notch" role="dialog" aria-label="${esc(title)}">
+    <div class="modal ${wide ? 'modal-lg' : ''} notch" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
       <div class="modal-head">
         <div>
           <div class="modal-title">${esc(title)}</div>
           ${sub ? `<div class="modal-sub">${esc(sub)}</div>` : ''}
         </div>
-        <button class="modal-x" title="Закрыть">${icon('x')}</button>
+        <button class="modal-x" type="button" title="Закрыть" aria-label="Закрыть">${icon('x')}</button>
       </div>
       <div class="modal-body"></div>
       ${foot.length ? '<div class="modal-foot"></div>' : ''}
@@ -124,15 +145,21 @@ export function openModal({ title, sub = '', wide = false, body, foot = [] }) {
   overlay.querySelector('.modal-body').appendChild(body);
   const footRow = overlay.querySelector('.modal-foot');
   for (const b of foot) footRow.appendChild(b);
+  const modal = overlay.querySelector('.modal');
+  const untrap = trapFocus(modal);
   const close = () => {
     overlay.remove();
     document.removeEventListener('keydown', onKey);
+    untrap();
+    if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
   };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
   overlay.querySelector('.modal-x').addEventListener('click', close);
   root.appendChild(overlay);
+  const firstField = modal.querySelector('.modal-body input:not([type="hidden"]), .modal-body textarea, .modal-body select');
+  (firstField || overlay.querySelector('.modal-x'))?.focus();
   return { close, overlay };
 }
 

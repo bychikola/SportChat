@@ -12,7 +12,7 @@ export function createRail({ S, toast, updateCaps }) {
     $$('.rtab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
     $$('.rpane').forEach((p) => p.classList.toggle('active', p.dataset.pane === name));
     $$('.tbtn[data-open]').forEach((b) => b.classList.toggle('is-open', b.dataset.open === name && name !== 'episodes'));
-    if (window.matchMedia('(max-width: 1359px)').matches) {
+    if (window.matchMedia('(max-width: 1679px)').matches) {
       document.body.classList.add('rail-open');
     }
   }

@@ -1,0 +1,138 @@
+/* Старт разбора. После первого сообщения редактор остаётся под перепиской. */
+.start-tools, .messages:empty { display: none; }
+.chat-start {
+  width: min(100%, 816px);
+  margin: 0 auto;
+  padding: clamp(40px, 11vh, 156px) 28px 48px;
+  font: 14px/1.45 var(--f-body);
+  color: var(--text);
+}
+.start-title, .start-live-head, .start-live-head h2, .start-live-head button,
+.start-prompts button, .start-club, .chat-start .start-tools, .start-tools button {
+  display: flex; align-items: center;
+}
+.start-title, .start-live-head { justify-content: space-between; gap: 12px; }
+.start-title { margin-bottom: 22px; }
+.start-title h1 {
+  margin: 0;
+  font: 650 clamp(25px, 2.45vw, 36px)/1.2 var(--f-display);
+  letter-spacing: -.038em;
+  text-wrap: balance;
+}
+.start-title .start-play { width: 120px; height: auto; color: var(--lime); stroke: none; flex: none; }
+.chat-start button, .start-tools select {
+  min-height: 44px;
+  border: 0; background: transparent;
+  cursor: pointer; font-family: var(--f-body); color: var(--text-2);
+  transition: color .15s, background-color .15s, transform .15s;
+  touch-action: manipulation;
+}
+.chat-start button:active { transform: scale(.985); }
+.chat-start :is(button,select):focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
+.chat-start .composer-wrap { padding: 0; }
+.chat-start .composer {
+  border-radius: 21px; border: 1px solid #363b43; background: var(--surface-2);
+  box-shadow: 0 16px 38px -28px #000b; overflow: visible;
+}
+.chat-start .composer:focus-within { border-color: #687453; }
+.chat-start .composer textarea {
+  min-height: 86px; padding: 20px 21px 10px;
+  font-size: 17px; color: var(--text); caret-color: var(--lime);
+}
+.chat-start .composer textarea::placeholder { color: #a4acb9; }
+.chat-start .composer-bar { padding: 6px 12px 12px 14px; gap: 6px; flex-wrap: nowrap; }
+.chat-start .composer-hints, .chat-start .under-composer, .chat-start #sendBtn span { display: none; }
+.chat-start .cmd-menu { top: calc(100% + 6px); bottom: auto; max-height: min(36vh, 250px); }
+.chat-start #sendBtn {
+  width: 44px; height: 44px; padding: 0; justify-content: center;
+  background: var(--lime); color: var(--lime-ink); border-radius: 14px; box-shadow: none;
+}
+.chat-start #sendBtn svg { width: 21px; height: 21px; }
+.chat-start .start-tools { gap: 7px; }
+.start-tools label { display: flex; align-items: center; position: relative; }
+.start-tools label svg { position: absolute; right: 7px; pointer-events: none; }
+.start-tools svg { width: 17px; height: 17px; }
+.start-tools button, .start-tools select { border-radius: 10px; padding: 0 10px; gap: 7px; font-size: 13px; font-weight: 500; }
+.start-tools select { appearance: none; padding-right: 28px; width: 114px; }
+.start-tools option { background: var(--surface-2); color: var(--text); }
+.start-tools button::before { content: ''; width: 1px; height: 16px; background: var(--hairline-strong); position: relative; left: -14px; }
+.start-prompts {
+  display: flex; justify-content: space-between; flex-wrap: wrap;
+  margin-top: 12px; gap: 6px;
+}
+.start-prompts button { gap: 8px; padding: 0 12px; font-size: 13.5px; font-weight: 500; border-radius: 10px; }
+.start-prompts svg { width: 17px; height: 17px; color: var(--text-3); }
+.start-live { margin-top: clamp(28px, 5.2vh, 60px); }
+.start-live-head { margin-bottom: 4px; }
+.start-live-head h2 { gap: 9px; font-size: 17px; font-weight: 650; letter-spacing: -.02em; margin: 0; }
+.start-live-head h2 i { width: 7px; height: 7px; background: var(--rose); border-radius: 50%; }
+#startCount { font-size: 13px; font-weight: 500; color: var(--text-3); }
+.start-live-head button { gap: 7px; padding: 0 6px; font-size: 13px; }
+.start-live-head svg, .start-game > svg { width: 16px; height: 16px; }
+#startGames { border-top: 1px solid var(--hairline-strong); }
+#startGames p { margin: 14px 0; color: var(--text-2); }
+#startGames [data-retry] { color: var(--lime); }
+.chat-start .start-game {
+  display: grid; width: 100%; min-height: 62px; align-items: center;
+  grid-template-columns: 58px minmax(0,1fr) 78px minmax(0,1fr) 58px;
+  padding: 0 8px; border-bottom: 1px solid var(--hairline);
+  border-radius: 0; text-align: left; color: var(--text);
+  font-size: 14px; font-weight: 550; font-variant-numeric: tabular-nums;
+}
+.start-clock { color: #ff8291; font: 600 12px var(--f-mono); }
+.start-club { min-width: 0; gap: 11px; }
+.start-club:nth-child(2) { justify-content: flex-end; text-align: right; }
+.start-club span:not(.tm-badge) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.start-club .tm-badge { width: 27px; height: 27px; border-radius: 8px; font-size: 11px; }
+.start-game strong { font: 700 17px var(--f-mono); text-align: center; }
+.start-game > svg { justify-self: end; transform: rotate(-45deg); color: var(--text-3); }
+@media (hover: hover) {
+  .start-prompts button:hover, .start-tools :is(button,select):hover, .start-game:hover {
+    background-color: var(--surface-2); color: var(--text);
+  }
+  .start-tools :is(button,select):hover { background-color: var(--surface-3); }
+  .start-live-head button:hover, .start-game:hover > svg, .start-prompts button:hover svg { color: var(--lime); }
+}
+@media (max-width: 800px) {
+  .chat-start { padding: 7vh 20px 32px; }
+  .start-prompts button { padding: 0 7px; font-size: 13px; }
+}
+@media (max-width: 680px) {
+  .chat-start { padding: clamp(26px, 7vh, 60px) 16px calc(88px + var(--sab)); }
+  .start-title { margin: 0 0 20px; }
+  .start-title h1 { font-size: clamp(22px,6.6vw,29px); }
+  .start-title .start-play { width: 22%; }
+  .chat-start .composer { border-radius: 18px; }
+  .chat-start .composer textarea { padding: 16px 15px 8px; font-size: 16px; }
+  .chat-start .composer-bar { padding: 3px 9px 9px; }
+  .start-tools select { width: 101px; padding-left: 6px; padding-right: 18px; }
+  .start-tools button { padding: 0 4px; gap: 4px; }
+  .start-tools button::before { display: none; }
+  .start-prompts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin-top: 10px; }
+  .start-prompts button { padding: 0 8px; font-size: 12.5px; text-align: left; }
+  .start-live { margin-top: 24px; }
+  .start-live-head h2 { font-size: 16px; }
+  .chat-start .start-game { grid-template-columns: 44px minmax(0,1fr) 48px 20px; gap: 5px 8px; padding: 11px 1px; }
+  .start-clock { grid-row: 1/3; font-size: 10px; }
+  .start-club, .start-club:nth-child(2) { grid-column: 2; justify-content: flex-start; text-align: left; gap: 9px; }
+  .start-club .tm-badge { width: 21px; height: 21px; order: -1; }
+  .start-game strong, .start-game > svg { grid-row: 1/3; grid-column: 3; }
+  .start-game > svg { grid-column: 4; }
+}
+@media (max-width: 365px) {
+  .chat-start { padding-inline: 12px; }
+  .start-tools button svg { display: none; }
+  .start-prompts button { font-size: 12px; padding: 0 4px; gap: 5px; }
+}
+@media (max-height: 640px) {
+  .chat-start { padding-top: 20px; }
+  .start-title { margin-bottom: 12px; }
+  .start-title h1 { font-size: 23px; }
+  .chat-start .composer textarea { min-height: 66px; padding-top: 15px; }
+  .start-live { margin-top: 12px; }
+  .start-prompts { margin-top: 5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-start button { transition: none; }
+  .chat-start button:active { transform: none; }
+}

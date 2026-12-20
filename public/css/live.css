@@ -1,0 +1,317 @@
+/* Live shares the match center's space and SportChat colour tokens. */
+#liveCenter:not([hidden]) ~ * { display: none; }
+#bottomNav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.lc-link {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 14px; background: var(--rose-soft); color: #ff8290;
+  border: 1px solid #ff5a6e40; border-radius: 12px; font: 650 14px var(--f-body);
+}
+#liveCenter {
+  --outcome0: var(--lime); --outcome1: #b6bfcc; --outcome2: var(--sky); --outcome3: var(--amber);
+  --pad: clamp(16px, 2vw, 32px);
+  display: flex; flex-direction: column; min-height: 0; flex: 1;
+  width: 100%; max-width: 1540px; margin-inline: auto;
+  color: var(--text); font: 14px/1.45 var(--f-body); font-variant-numeric: tabular-nums;
+}
+#liveCenter [hidden], #liveCenter[hidden] { display: none; }
+#liveCenter :is(button,input,select) {
+  font: inherit; color: inherit; border: 0; background: none;
+  min-width: 0; min-height: 44px; touch-action: manipulation;
+}
+#liveCenter button { cursor: pointer; transition: background-color .16s, color .16s, transform .16s var(--ease); }
+#liveCenter button:active, .lc-link:active { transform: scale(.98); }
+#liveCenter :is(button,input,select):focus-visible, .lc-link:focus-visible {
+  outline: 2px solid var(--lime); outline-offset: -2px;
+}
+#liveCenter svg { width: 19px; height: 19px; flex-shrink: 0; }
+.lc-head, .lc-head h1, .lc-head button, .lc-picker > label, .lc-between, .lc-probs,
+.lc-tip, .lc-league, .lc-team, .lc-meta, .lc-detail footer button, .lc-legend {
+  display: flex; align-items: center; gap: 10px;
+}
+.lc-head { padding: 14px var(--pad); border-bottom: 1px solid var(--hairline); }
+.lc-head h1 { font: 650 clamp(19px, 1.65vw, 26px) var(--f-display); margin: 0; letter-spacing: -.035em; }
+.lc-head h1 i { width: 9px; height: 9px; margin-right: 4px; background: var(--rose); border-radius: 50%; }
+.lc-status { margin-left: auto; font-size: 13px; color: var(--text-2); }
+#liveCenter .lc-head button { border-radius: 12px; background-color: var(--surface-2); justify-content: center; padding: 0 12px; }
+#liveCenter .lc-head button:disabled { opacity: .6; cursor: progress; }
+#liveCenter [data-action=back] { display: none; }
+.lc-head [data-action=back] svg { transform: rotate(180deg); }
+.lc-board { display: grid; grid-template-columns: minmax(300px, 34%) minmax(0, 1fr); flex: 1; min-height: 0; grid-template-rows: minmax(0,1fr); }
+.lc-picker, .lc-detail { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.lc-picker { padding: 16px 0 0; border-right: 1px solid var(--hairline); }
+.lc-picker > label { border: 1px solid var(--hairline-strong); border-radius: 12px; margin: 0 16px; padding-left: 12px; background: var(--surface-2); color: var(--text-2); }
+#liveCenter input { flex: 1; padding-inline: 3px 8px; color: var(--text); }
+#liveCenter input::placeholder { color: #9da8ba; }
+.lc-between, .lc-league, .lc-probs, .lc-tip { justify-content: space-between; }
+.lc-picker .lc-between { margin: 3px 16px; }
+#liveCenter select { color: var(--text-2); font-size: 13px; cursor: pointer; background-color: var(--bg); }
+.lc-list, .lc-content { overflow-y: auto; min-height: 0; overscroll-behavior: contain; flex: 1; }
+#liveCenter .lc-list button {
+  display: grid; width: 100%; gap: 5px; padding: 12px 18px; text-align: left;
+  border-top: 1px solid var(--hairline); border-radius: 0;
+}
+#liveCenter .lc-list [aria-pressed=true] { background: #171d11; box-shadow: inset 3px 0 var(--lime); }
+.lc-league { color: var(--text-2); font-size: 12px; margin-bottom: 3px; }
+.lc-league b, .lc-score div > span:not(.tm-badge) { color: #ff7889; }
+.lc-team, .lc-league { min-width: 0; }
+.lc-team span:not(.tm-badge), .lc-league span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-team { font-weight: 550; font-size: 15px; }
+.lc-team b { margin-left: auto; font: 700 16px var(--f-mono); }
+.lc-team .tm-badge { width: 22px; height: 22px; font-size: 10px; border-radius: 7px; }
+.lc-detail { background: var(--surface); }
+.lc-scoreboard { position: relative; flex: none; text-align: center; background: var(--surface-2); }
+.lc-scoreboard:not(:empty) { padding: 17px var(--pad) 20px; }
+#liveCenter small { display: block; font-size: 13px; color: var(--text-2); }
+.lc-score { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; margin-top: 14px; }
+.lc-score > div { display: grid; justify-items: center; gap: 6px; min-width: 0; }
+.lc-score b { font-size: clamp(15px,1.3vw,21px); overflow-wrap: anywhere; line-height: 1.2; }
+.lc-score .tm-badge { width: 44px; height: 44px; font-size: 18px; border-radius: 14px; }
+.lc-score strong { font: 700 clamp(26px,2.4vw,40px) var(--f-display); white-space: nowrap; }
+.lc-score div > span:not(.tm-badge) { font: 700 15px var(--f-mono); }
+.lc-detail nav { display: flex; padding-inline: var(--pad); gap: 22px; border-bottom: 1px solid var(--hairline); background: var(--surface-2); }
+#liveCenter nav button { color: var(--text-2); font-weight: 600; padding: 0 4px; border-radius: 0; min-height: 48px; }
+#liveCenter nav button[aria-pressed=true] { box-shadow: inset 0 -3px var(--lime); color: var(--lime); }
+.lc-content { padding: 20px var(--pad) 26px; }
+.lc-tip h2 { font-size: clamp(19px,1.6vw,28px); letter-spacing: -.025em; margin: 3px 0 0; line-height: 1.2; overflow-wrap: anywhere; }
+.lc-tip strong { font: 650 clamp(28px,2.7vw,42px) var(--f-display); color: var(--lime); }
+.lc-probs { margin: 20px 0 8px; color: var(--text-2); font-size: 13px; }
+.lc-probs b { margin-left: 3px; color: var(--text); }
+.lc-bar { display: flex; gap: 3px; height: 8px; border-radius: 5px; background: var(--surface-3); overflow: hidden; }
+.lc-bar i { border-radius: 3px; background: var(--outcome0); }
+.lc-bar i:last-child { background: var(--outcome2); }
+.lc-meta { margin-top: 16px; color: var(--text-2); flex-wrap: wrap; gap: 5px 22px; font-size: 13px; }
+.lc-meta b, .lc-metric b { color: var(--text); }
+.lc-note { font-size: 13px; color: var(--text-2); margin: 10px 0; }
+.lc-list .lc-note { margin: 16px; }
+.lc-scenario { padding: 12px 15px; background: var(--sky-soft); color: #cfdeff; margin: 14px 0 0; border-radius: 10px; }
+#liveCenter table { width: 100%; border-collapse: collapse; margin: 14px 0; }
+#liveCenter :is(th,td) { text-align: right; padding: 10px 0; border-bottom: 1px solid var(--hairline); }
+#liveCenter th { font-size: 13px; color: var(--text-2); font-weight: 500; }
+#liveCenter :is(th,td):first-child { text-align: left; }
+#liveCenter td:nth-child(2) { font-weight: 700; }
+.lc-content h3 { margin: 24px 0 12px; font-size: 17px; }
+#liveCenter .lc-trend { width: 100%; height: 118px; margin-top: 8px; }
+.lc-metric { margin-bottom: 17px; font-size: 14px; color: var(--text-2); }
+.lc-metric .lc-bar { height: 5px; margin-top: 6px; }
+.lc-event { display: flex; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--hairline); }
+.lc-event > b { min-width: 4ch; color: var(--lime); }
+.lc-detail footer { border-top: 1px solid var(--hairline); padding: 10px var(--pad); }
+#liveCenter .lc-detail footer button, #liveCenter .lc-empty button {
+  border-radius: 12px; padding: 0 18px; background: var(--lime); color: var(--lime-ink);
+  justify-content: center; font-weight: 650; margin-left: auto;
+}
+.lc-empty { text-align: center; }
+@media (hover:hover) {
+  #liveCenter .lc-list button:hover, #liveCenter .lc-head button:hover { background-color: var(--surface-3); }
+  #liveCenter nav button:hover { color: var(--text); }
+  #liveCenter .lc-detail footer button:hover { background: var(--lime-bright); }
+}
+@media (max-width: 960px) {
+  .lc-board { grid-template-columns: minmax(0,1fr); }
+  #liveCenter.has-game .lc-picker, #liveCenter:not(.has-game) .lc-detail, #liveCenter.has-game h1 { display: none; }
+  #liveCenter.has-game [data-action=back] { display: flex; }
+  .lc-picker { border: 0; padding-top: 12px; }
+  #liveCenter input { font-size: 16px; }
+  .lc-head { padding: 8px 12px; gap: 6px; }
+  .lc-head h1 { font-size: 16px; gap: 5px; }
+  .lc-status { font-size: 11px; text-align: right; }
+  .lc-detail footer button { width: 100%; }
+  .lc-scoreboard:not(:empty) { padding: 12px 12px 14px; }
+  .lc-score { gap: 6px; margin-top: 10px; }
+  .lc-score .tm-badge { width: 34px; height: 34px; border-radius: 10px; font-size: 14px; }
+  .lc-score b { font-size: 14px; }
+  .lc-detail nav { justify-content: space-between; gap: 6px; }
+  .lc-content { padding-top: 16px; }
+  .lc-meta { gap: 5px 14px; }
+}
+@media (max-width: 420px) {
+  .lc-head h1 { font-size: 14px; }
+  .lc-head h1 i { display: none; }
+  .lc-status { max-width: 93px; }
+  .lc-meta { font-size: 12px; }
+}
+@media (max-height: 640px) {
+  .lc-score > div { display: flex; justify-content: center; align-items: center; }
+  .lc-score > div:last-child { flex-direction: row-reverse; }
+  .lc-score .tm-badge { width: 24px; height: 24px; border-radius: 6px; font-size: 10px; }
+  .lc-score b { font-size: 13px; }
+  .lc-score > div:nth-child(2) { flex-direction: column; gap: 0; }
+  .lc-scoreboard:not(:empty) { padding: 5px; }
+  .lc-score { margin-top: 0; }
+  .lc-score strong { font-size: 20px; }
+  .lc-content { padding-top: 12px; }
+}
+@media (max-height: 640px) and (max-width: 460px) {
+  .lc-score .tm-badge { display: none; }
+}
+@media (max-height: 470px), (max-height: 550px) and (max-width: 640px) {
+  .lc-detail { overflow-y: auto; }
+  .lc-scoreboard { position: sticky; top: 0; z-index: 1; }
+  .lc-content { flex: none; overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #liveCenter button { transition: none; }
+  #liveCenter button:active, .lc-link:active { transform: none; }
+}
+
+@media (max-width: 640px) {
+  #liveCenter { margin-bottom: calc(63px + var(--sab)); }
+  .lc-detail footer { padding: 8px 12px; }
+  .lc-head h1 { font-size: clamp(14px, 4vw, 18px); }
+  .lc-head h1 i { display: block; }
+}
+
+
+/* Линии поля за табло проходят по оси счёта. */
+.lc-scoreboard { isolation: isolate; overflow: hidden; }
+.lc-scoreboard::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: radial-gradient(circle at 50% 60%, transparent 57px, #ffffff0d 58px, transparent 59px),
+    linear-gradient(90deg, transparent calc(50% - .5px), #ffffff0d 50%, transparent calc(50% + .5px));
+}
+#liveCenter .lc-facts {
+  width: 100%; display: flex; align-items: center; justify-content: space-around;
+  margin-top: 12px; padding: 8px; border-block: 1px solid var(--hairline); border-radius: 0;
+}
+#liveCenter .lc-facts svg { color: var(--text-2); width: 16px; }
+#liveCenter .lc-facts small { font-size: 12px; }
+.lc-facts b { font-size: 14px; }
+@media (hover:hover) { #liveCenter .lc-facts:hover { background-color: var(--surface-2); } }
+.lc-team .tm-badge, .lc-score .tm-badge { background: color-mix(in srgb, var(--tc) 28%, #101216); color: color-mix(in srgb, var(--tc) 44%, white); }
+
+
+/* Загружаем эмблему поверх инициалов без изменения размеров строки. */
+.tm-badge:has(.team-crest) { position: relative; }
+.tm-badge .team-crest {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0;
+}
+.tm-badge.has-crest:has(.team-crest) {
+  color: transparent; background: transparent; box-shadow: none; border-radius: 0;
+}
+.tm-badge.has-crest .team-crest { opacity: 1; }
+
+.lc-controls, .lc-summary, .lc-applied, .lc-line, .lc-numbers,
+.lc-dialog header, .lc-dialog footer, .lc-dialog fieldset > div {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.lc-controls, .lc-summary, .lc-applied { margin: 0 16px; }
+.lc-controls { margin-top: 8px; }
+#liveCenter .lc-controls button {
+  display: inline-flex; gap: 8px; align-items: center; padding: 0 12px;
+  border-radius: 10px; background: var(--surface-2); font-weight: 600;
+}
+#liveCenter .lc-controls button.is-active { color: var(--lime); background: var(--lime-soft); }
+.lc-summary { font-size: 13px; padding: 10px 0; }
+.lc-summary span { color: var(--text-2); font-size: 12px; }
+#liveCenter .lc-applied button { font-size: 12px; color: var(--lime); text-align: left; padding: 0; }
+#liveCenter .lc-applied [data-action=reset] { min-width: 44px; text-align: center; color: var(--text-2); }
+.lc-line { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--hairline); color: var(--text-2); font-size: 13px; }
+.lc-line b { color: var(--lime); font-size: 15px; }
+.lc-numbers { gap: 20px; flex: none; text-align: right; }
+.lc-numbers strong { font: 650 clamp(20px, 2.1vw, 32px)/1.35 var(--f-body); color: var(--text); }
+.lc-numbers > div:last-child strong { color: var(--lime); }
+#liveCenter .lc-chosen td { color: var(--lime); font-weight: 650; }
+#liveCenter .lc-warning { color: #ffba82; margin: 10px 0 0; font-size: 13px; }
+@media (max-width: 1160px) {
+  .lc-tip { flex-wrap: wrap; }
+  .lc-numbers { gap: 14px; }
+}
+@media (max-width: 540px) {
+  .lc-tip { display: grid; gap: 12px; }
+  .lc-numbers { text-align: left; display: grid; grid-template-columns: 1fr 1fr; }
+  .lc-numbers strong { font-size: 26px; }
+  .lc-numbers > div:last-child { padding-left: 18px; border-left: 1px solid var(--hairline-strong); }
+}
+.lc-dialog {
+  position: fixed; inset: 0; padding: 0; margin: auto;
+  width: min(440px, calc(100vw - 24px)); max-width: none; max-height: none;
+  background: var(--surface); color: var(--text); border-radius: 18px;
+  border: 1px solid var(--hairline-strong); box-shadow: 0 20px 72px #0009;
+  font: 14px/1.4 var(--f-body);
+}
+.lc-dialog::backdrop { background: rgb(0 0 0 / .67); }
+.lc-dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 26px - var(--sab)); }
+.lc-dialog header { padding: 10px 10px 10px 20px; border-bottom: 1px solid var(--hairline); }
+.lc-dialog h2 { font-size: 20px; letter-spacing: -.025em; margin: 0; }
+#liveCenter .lc-dialog [data-close] { width: 44px; display: grid; place-items: center; }
+.lc-fields { overflow: auto; overscroll-behavior: contain; padding: 18px 20px; display: grid; gap: 16px; }
+.lc-fields label { display: grid; gap: 6px; min-width: 0; font-weight: 550; }
+.lc-fields fieldset { border: 0; padding: 0; min-width: 0; margin: 0; }
+.lc-fields legend { font-weight: 550; margin-bottom: 6px; padding: 0; }
+.lc-fields fieldset label { flex: 1; color: var(--text-2); font-size: 12px; }
+#liveCenter .lc-dialog :is(input:not([type=checkbox]),select) {
+  width: 100%; padding: 0 10px; box-sizing: border-box; border-radius: 9px;
+  color: var(--text); border: 1px solid var(--hairline-strong); background: var(--surface-2);
+  font-size: 16px; font-weight: 450;
+}
+#liveCenter .lc-dialog input[aria-invalid=true] { border-color: var(--rose); }
+.lc-fields .lc-check { display: flex; align-items: center; min-height: 44px; gap: 10px; margin-block: -10px; }
+#liveCenter .lc-check input { flex: none; width: 18px; height: 18px; min-height: 0; accent-color: var(--lime); margin: 0; }
+.lc-presets { margin-top: 8px; }
+#liveCenter .lc-presets button { flex: 1; font-size: 13px; padding: 0; color: var(--text-2); background: var(--surface-3); border-radius: 9px; }
+.lc-dialog footer { border-top: 1px solid var(--hairline); padding: 12px 20px; }
+#liveCenter .lc-dialog footer button { padding: 0 14px; border-radius: 10px; font-weight: 600; }
+#liveCenter .lc-dialog button[type=submit] { background: var(--lime); color: var(--lime-ink); flex: 1; }
+@media (hover:hover) {
+  #liveCenter .lc-controls button:hover, #liveCenter .lc-presets button:hover { color: var(--lime); }
+  #liveCenter .lc-dialog button[type=submit]:hover { background: var(--lime-bright); }
+}
+@media (max-width: 360px) {
+  .lc-fields { padding: 14px; }
+  #liveCenter .lc-presets button { font-size: 12px; }
+}
+
+
+#liveCenter .lc-dialog .lc-warning { margin: 0; padding: 8px 18px; background: var(--surface-2); }
+#liveCenter .lc-check input[type=checkbox] {
+  appearance: none; display: grid; place-items: center; padding: 0; border-radius: 5px;
+  border: 1px solid var(--text-3); background: transparent;
+}
+#liveCenter .lc-check input[type=checkbox]:checked {
+  background: var(--lime); border-color: var(--lime); opacity: 1;
+}
+.lc-check input:checked::before {
+  content: ""; width: 9px; height: 5px; border-left: 2px solid var(--lime-ink);
+  border-bottom: 2px solid var(--lime-ink); transform: translateY(-1px) rotate(-45deg);
+}
+.lc-check.is-required { color: var(--text-2); }
+@media (max-height: 480px) {
+  .lc-picker { overflow-y: auto; }
+  .lc-list { flex: none; overflow: visible; }
+}
+
+
+#liveCenter .lc-detail footer { display: flex; justify-content: flex-end; gap: 10px; }
+#liveCenter .lc-detail footer[hidden] { display: none; }
+#liveCenter .lc-detail footer button { margin: 0; width: auto; }
+#liveCenter .lc-detail [data-action=chat] { background: var(--surface-3); color: var(--text); }
+#liveCenter .lc-detail [data-action=bet]:disabled, #liveCenter .lc-bet button:disabled {
+  cursor: default; opacity: .58; background: var(--surface-3); color: var(--text-2);
+}
+.lc-bet-match { font-size: 16px; overflow-wrap: anywhere; }
+.lc-bet-match small { margin-top: 5px; }
+.lc-bet-price, .lc-bet-return { font-size: 20px; color: var(--lime); }
+.lc-bet .lc-presets { display: flex; gap: 8px; margin-top: -6px; }
+#couponsList .cp-saved { border-color: var(--lime); }
+@media (max-width: 960px) {
+  #liveCenter .lc-detail footer button { padding: 0 12px; }
+  #liveCenter .lc-detail [data-action=bet] { flex: 1; }
+}
+
+
+.cp-recorded .cp-foot { font: 13px/1.45 var(--f-body); color: var(--text-2); }
+.cp-recorded .cp-leg-st:not(:has(.cp-presumed)) { display: none; }
+.cp-recorded .cp-leg-odds { margin-left: auto; width: auto; }
+.cp-recorded .cp-leg-match { font-size: 15px; }
+.cp-recorded .cp-leg-match small { font-size: 13px; color: var(--text-2); }
+@media (max-width: 640px) {
+  #couponsList { padding-bottom: calc(80px + var(--sab)); }
+  #couponsView .feed-title-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; }
+  #cpLiveInfo { display: none; }
+  #couponsView .cp-filters { flex: none; }
+}
+
+
+.lc-bet footer { display: grid; text-align: center; }
+.lc-bet footer > * { grid-column: 1 / -1; }
+#liveCenter .lc-bet footer button { width: 100%; }

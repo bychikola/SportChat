@@ -181,7 +181,7 @@ export function lpDone(stopped = false) {
   active = false;
   const total = ((Date.now() - startedAt) / 1000).toFixed(1);
   const live = $('#livePanel .lp-head .st');
-  if (live) { live.className = 'st st-ok'; live.textContent = stopped ? 'ПРЕРВАНО' : `ГОТОВО · ${total}с`; }
+  if (live) { live.className = 'st st-ok'; live.textContent = stopped ? 'ПРЕРВАНО' : `${total} с`; }
 }
 
 /** ── Match Drawer (Фаза 9.1): детали матча из ленты без запуска агента ── */
@@ -218,7 +218,7 @@ export function lpShowMatch(m, onAnalyze) {
       <tr><th>Вероятность</th><td class="sig-odds">${bestP}%</td></tr>
       <tr><th>Confidence</th><td class="sig-odds" style="color:var(--sky)">${m.confidence}%</td></tr>
     </table>
-    <div class="lp-note">${m.tag === 'banker' ? '🛡️ Banker — повышенная надёжность по модели.' : '🤖 AI-анализ: значение из Poisson-модели ленты.'}</div>`;
+    <div class="lp-note">${m.tag === 'banker' ? 'Banker — повышенная надёжность по модели.' : 'Прогноз из Poisson-модели ленты, калиброванной по линии.'}</div>`;
 
   const bar = $('#lpConfBar');
   if (bar) bar.style.width = clamp(m.confidence, 0, 100) + '%';
@@ -290,9 +290,15 @@ export function lpShowLive(id, pre) {
   })();
   btn.hidden = false;
   btn.textContent = 'Разобрать матч в чате';
+  let lastData = null;
   btn.onclick = () => {
     const input = document.getElementById('input');
-    input.value = `Живой разбор матча: ${pre ? `${pre.home} — ${pre.away}` : 'id ' + id} (идёт ${pre ? pre.minute : '?'}-я минута, счёт ${pre ? pre.score : '?'}). Проанализируй статистику момента и дай вердикт по исходам и тоталу.`;
+    const m = lastData?.model;
+    const pick = lastData?.pick;
+    const ctx = m && pick
+      ? ` Модель момента (источник: ${pick.source}): П1 ${m.p1}% / X ${m.px}% / П2 ${m.p2}%, прогноз — ${pick.short} ${pick.p}% (уверенность ${pick.confidence}%).`
+      : '';
+    input.value = `Живой разбор матча: ${pre ? `${pre.home} — ${pre.away}` : 'id ' + id} (идёт ${pre ? pre.minute : '?'}-я минута, счёт ${pre ? pre.score : '?'}).${ctx} Проверь через sstats актуальную live-линию (sstats_live_odds / pari_match) и статистику момента, оцени надёжность прогноза и дай вердикт по исходам и тоталу.`;
     input.dispatchEvent(new Event('input'));
     document.body.classList.remove('live-open');
     panel.hidden = true;
@@ -300,27 +306,66 @@ export function lpShowLive(id, pre) {
     input.focus();
   };
 
+  const srcLabel = (d) => {
+    const m = d.model || {};
+    if (m.liveOdds) {
+      if (/Bet365/i.test(m.liveSource || '')) return 'live-линия Bet365';
+      if (/Pari/i.test(m.liveSource || '')) return 'live-линия Pari';
+      return m.liveSource || 'live-линия';
+    }
+    if (m.hasForm) return 'форма + предматчевая линия';
+    return 'только форма (линия недоступна)';
+  };
+
   const load = async () => {
     try {
       const d = await api(`/match/${id}/live`);
+      lastData = d;
       if (d.match) {
         match.innerHTML = `<span class="lp-q">${esc(d.match.home)} — ${esc(d.match.away)}</span><small>${esc(d.match.league)} · ${esc(d.match.stage)} · счёт ${esc(d.match.score)} · ${d.match.minute}' · начало ${esc(d.match.start || '—')}</small>`;
       }
+      const m = d.model || {};
+      const pick = d.pick || null;
+      const source = srcLabel(d);
+      const pickHtml = pick ? `
+        <div class="lp-pick">
+          <div class="lp-pick-top">
+            <span>Прогноз момента</span>
+            <span class="st ${m.liveOdds ? 'st-ok' : 'st-void'}">${m.liveOdds ? 'LIVE-ЛИНИЯ' : 'БЕЗ LIVE-ЛИНИИ'}</span>
+          </div>
+          <div class="lp-pick-main">
+            <b class="lp-pick-name">${esc(pick.name)}</b>
+            <b class="lp-pick-prob">${pick.p}%</b>
+          </div>
+          <div class="lp-pick-meta">
+            <span>Уверенность ${pick.confidence}%</span>
+            <span>${esc(pick.label || '')}</span>
+          </div>
+          <div class="lp-pick-src">Вероятность откалибрована: ${esc(source)}${m.liveOdds ? ` · вес рынка ${Math.round((m.marketWeight || 0) * 100)}%` : ' · точность ниже — линии нет'}${m.liveOddsAgeSec != null ? ` · обновлена ${m.liveOddsAgeSec}с назад` : ''}.</div>
+        </div>` : '';
       const valueRows = (d.value || []).map((v) =>
-        `<tr><td>${esc(v.name)}</td><td class="sig-odds">${v.odds}</td><td class="${v.value > 0 ? 'ok' : 'err'}">${v.value > 0 ? '+' : ''}${v.value}%</td><td class="lp-src-bk">${esc(v.source || 'SStats')}</td></tr>`).join('');
+        `<tr><td>${esc(v.name)}</td><td class="sig-odds">${v.odds}</td><td class="${v.value > 0 ? 'ok' : 'err'}">${v.value > 0 ? '+' : ''}${v.value}%</td><td class="lp-src-bk">${esc(v.source || 'Live')}</td></tr>`).join('');
       const scen = (d.scenarios || []).map((s) => `<div class="lp-scen">${esc(s)}</div>`).join('');
+      const valueNote = !valueRows
+        ? (m.liveOdds
+          ? '<div class="lp-note">Явного value по live-линии нет — модель согласна с рынком.</div>'
+          : '<div class="lp-note">Live-линия недоступна — value не считается, оценка только по форме и предматчевой линии.</div>')
+        : '';
       $('#lpSummary').innerHTML = `
+        ${pickHtml}
         ${liveChart(d.history)}
         <table class="sig-table">
-          <tr><th>П1 сейчас</th><td class="sig-odds">${d.model.p1}%</td></tr>
-          <tr><th>Ничья</th><td class="sig-odds">${d.model.px}%</td></tr>
-          <tr><th>П2 сейчас</th><td class="sig-odds">${d.model.p2}%</td></tr>
-          <tr><th>Тотал больше 2.5</th><td class="sig-odds">${d.model.tb25}%</td></tr>
+          <tr><th>П1 сейчас</th><td class="sig-odds">${m.p1}%</td></tr>
+          <tr><th>Ничья</th><td class="sig-odds">${m.px}%</td></tr>
+          <tr><th>П2 сейчас</th><td class="sig-odds">${m.p2}%</td></tr>
+          <tr><th>Тотал больше 2.5</th><td class="sig-odds">${m.tb25}%</td></tr>
+          <tr><th>Тотал меньше 2.5</th><td class="sig-odds">${m.tm25}%</td></tr>
+          ${m.bttsYes != null ? `<tr><th>Обе забьют — да</th><td class="sig-odds">${m.bttsYes}%</td></tr>` : ''}
         </table>
         ${d.pressure ? `<div class="lp-note">Удары: ${esc(d.pressure.shots)}</div>` : ''}
-        ${valueRows ? `<table class="sig-table"><thead><tr><th>Live-value</th><th>Кэф</th><th>Value</th><th>БК</th></tr></thead><tbody>${valueRows}</tbody></table>` : ''}
+        ${valueRows ? `<table class="sig-table"><thead><tr><th>Live-value</th><th>Кэф</th><th>Value</th><th>БК</th></tr></thead><tbody>${valueRows}</tbody></table>` : valueNote}
         ${scen}`;
-      setConf(d.confidence, 'уверенность модели');
+      setConf(d.confidence, m.liveOdds ? 'с поправкой' : 'мало данных');
     } catch (e) {
       $('#lpSummary').innerHTML = `<div class="lp-empty">Live-модель недоступна: ${esc(String(e?.message || e).slice(0, 120))}</div>`;
     }

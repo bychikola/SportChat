@@ -1,12 +1,12 @@
 {
-  "name": "СПОРТЧАТ AI — аналитика спортивных событий",
-  "short_name": "СПОРТЧАТ AI",
+  "name": "СПОРТЧАТ — аналитика спортивных событий",
+  "short_name": "СПОРТЧАТ",
   "description": "Чат-аналитик спортивных событий: разборы матчей, вероятности и value в линии. MCP, навыки, права, консоль.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#0a100c",
-  "background_color": "#0a100c",
+  "theme_color": "#07080a",
+  "background_color": "#07080a",
   "lang": "ru",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },

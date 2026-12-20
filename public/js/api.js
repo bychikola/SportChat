@@ -4,13 +4,13 @@ export function authToken() {
   return localStorage.getItem('sc_authToken') || '';
 }
 
-export async function api(path, { method = 'GET', body } = {}) {
+export async function api(path, { method = 'GET', body, signal } = {}) {
   const headers = body !== undefined ? { 'Content-Type': 'application/json' } : {};
   const token = authToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`/api${path}`, {
     method,
-    headers,
+    headers, signal,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   let data = {};

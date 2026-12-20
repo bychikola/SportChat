@@ -2,13 +2,14 @@
  * Стратегия: сеть в приоритете (данные всегда свежие), кэш — как офлайн-фолбэк
  * для оболочки (index/css/js/иконки). API и WebSocket никогда не кэшируются. */
 
-const VERSION = 'v1';
+const VERSION = 'v10';
 const CACHE = `sportchat-${VERSION}`;
 const CORE = [
   '/',
   '/index.html',
-  '/css/app.css',
-  '/js/main.js', '/js/chat.js', '/js/events.js', '/js/profile.js', '/js/feed.js', '/js/stats.js', '/js/livepanel.js', '/js/coupons.js',
+  '/css/app.css', '/css/live.css', '/js/live.js', '/js/livefilters.js', '/js/livebet.js',
+  '/css/arena.css', '/css/matchcenter.css', '/css/matchcards.css', '/css/redesign.css',
+  '/css/chatstart.css', '/js/chatstart.js', '/js/main.js', '/js/chat.js', '/js/events.js', '/js/profile.js', '/js/feed.js', '/js/stats.js', '/js/livepanel.js', '/js/coupons.js',
   '/js/rail.js', '/js/settings.js', '/js/api.js', '/js/md.js', '/js/util.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/icon-512.png',

@@ -11,6 +11,19 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
   const messagesEl = $('#messages');
   const emptyState = $('#emptyState');
   const stageScroll = $('#stageScroll');
+  const composer = $('#composer').parentElement;
+  const startSlot = $('#startComposer');
+  // Один редактор сохраняет черновик, обработчики и меню команд в обоих режимах.
+  function showStart(visible) {
+    if (visible === (composer.parentElement === startSlot)) return;
+    const focused = document.activeElement === $('#input');
+    if (visible) startSlot.append(composer);
+    else stageScroll.after(composer);
+    emptyState.classList.toggle('hidden', !visible);
+    if (visible) stageScroll.scrollTop = 0;
+    if (focused) $('#input').focus({ preventScroll: true });
+  }
+  showStart(true);
   let cur = null;          // контекст текущего прогона
   let pendingSegs = [];    // сегменты текущего assistant-сообщения
 
@@ -47,7 +60,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
         <div class="msg-time">${timeStr()}</div>
       </div>`;
     messagesEl.appendChild(el);
-    emptyState.classList.add('hidden');
+    showStart(false);
     scrollDown(true);
   }
 
@@ -76,14 +89,13 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
           ${icon(toolIcon(t.name), 'tc-icon')}
           <span class="tc-name">${esc(shortTool(t.name))}</span>
           <span class="tc-summary">эпизод из истории</span>
-          <span class="st st-ok">готово</span>
           ${icon('chev', 'tc-chev')}
         </button>
         <div class="tc-body"><pre class="tc-pre">(инструмент выполнен в сохранённой сессии)</pre></div>`;
       card.querySelector('.tc-head').addEventListener('click', () => card.classList.toggle('open'));
       bubble.appendChild(card);
     }
-    emptyState.classList.add('hidden');
+    showStart(false);
     messagesEl.appendChild(el);
     scrollDown(true);
   }
@@ -109,7 +121,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
       thinkBuf: '',
       thinkEl: null,
     };
-    emptyState.classList.add('hidden');
+    showStart(false);
     return cur;
   }
 
@@ -198,11 +210,11 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
     t.status = status;
     if (!t.card) return; // structured tool (emit_prediction) — карточки нет
     const chip = t.card.querySelector('.st');
+    chip.hidden = status === 'ok';
     t.card.classList.remove('running', 'ok', 'err');
     if (status === 'ok') {
       t.card.classList.add('ok');
-      chip.className = 'st st-ok';
-      chip.textContent = 'готово';
+      chip.textContent = '';
     } else if (status === 'err') {
       t.card.classList.add('err');
       chip.className = 'st st-err';
@@ -735,7 +747,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
       note.innerHTML = '<span>⏹ прервано пользователем</span>';
       cur.wrap.appendChild(note);
     }
-    setStatus('ready', 'ГОТОВ');
+    setStatus('ready');
     lpDone(stopped);
     scrollDown();
   }
@@ -807,7 +819,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
     el.style.padding = '10px 16px';
     el.innerHTML = text; // только наш статический текст
     messagesEl.appendChild(el);
-    emptyState.classList.add('hidden');
+    showStart(false);
     scrollDown(true);
   }
 
@@ -855,9 +867,11 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
     }
   });
 
-  /* ── авто-высота композера ── */
+  /* ── авто-высота композера: CSS field-sizing, JS — только фолбэк ── */
   const inputEl = $('#input');
+  const fieldSizing = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('field-sizing', 'content');
   function autoGrow() {
+    if (fieldSizing) return;
     inputEl.style.height = 'auto';
     inputEl.style.height = `${Math.min(inputEl.scrollHeight, 180)}px`;
   }
@@ -904,9 +918,9 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
       messagesEl.replaceChildren();
       cur = null;
       pendingSegs = [];
-      emptyState.classList.remove('hidden');
+      showStart(true);
     },
-    hideEmpty: () => emptyState.classList.add('hidden'),
+    hideEmpty: () => showStart(false),
     isBusy: () => S.busy,
     stopTurnTimer,
     scrollDown,

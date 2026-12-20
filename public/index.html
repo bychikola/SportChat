@@ -3,22 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<title>SportChat AI — аналитика спортивных событий</title>
+<meta name="color-scheme" content="dark">
+<title>Спортчат — аналитика спортивных событий</title>
 <meta name="description" content="Чат-аналитик спортивных событий: разборы матчей, вероятности и value в линии. MCP, навыки, права, консоль.">
-<meta name="theme-color" content="#0a100c">
+<meta name="theme-color" content="#07080a">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="СПОРТЧАТ AI">
+<meta name="apple-mobile-web-app-title" content="СПОРТЧАТ">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%230A100C'/%3E%3Cpath d='M13 3 6.5 13.5H11L10 21l7.5-11H12z' fill='%23FFB454'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%2307080A'/%3E%3Cpath d='M13 3 6.5 13.5H11L10 21l7.5-11H12z' fill='%23C8F53C'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Russo+One&family=Golos+Text:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600;700&family=Onest:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/css/arena.css">
+<link rel="stylesheet" href="/css/matchcenter.css">
+<link rel="stylesheet" href="/css/matchcards.css">
+<link rel="stylesheet" href="/css/redesign.css">
+<link rel="stylesheet" href="/css/live.css">
+<link rel="stylesheet" href="/css/chatstart.css">
 </head>
 <body>
+
+<a class="skip-link" href="#mainContent">К содержимому</a>
 
 <!-- ═══════════ SVG sprite ═══════════ -->
 <svg hidden xmlns="http://www.w3.org/2000/svg">
@@ -46,6 +55,20 @@
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><path d="m8.5 14.5 2 2 4-4"/></symbol>
   <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.2a1.8 1.8 0 0 0 0 3.6V16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.2a1.8 1.8 0 0 0 0-3.6V8z"/><path d="M13.5 6v2M13.5 11v2M13.5 16v2" stroke-dasharray="2 2.2"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9L12 3.6z"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4.2" cy="6" r="1"/><circle cx="4.2" cy="12" r="1"/><circle cx="4.2" cy="18" r="1"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12.5 3c.6 3.2-2.6 5-2.6 8.2 0 1.4.8 2.5 2 2.5 1.7 0 2.5-1.5 2.6-3.1 2 1.7 3.1 3.9 3.1 6.1 0 3.2-2.5 5.3-5.7 5.3-3.4 0-6-2.3-6-5.7 0-4.8 4.4-7.2 6.6-13.3z"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H4.5v2a3.5 3.5 0 0 0 3.5 3.5M16 6h3.5v2a3.5 3.5 0 0 1-3.5 3.5M12 13v4M8.5 20h7M9.5 17h5v3h-5z"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12.5" rx="2"/><path d="M8.5 21h7M12 17.5V21M8 10.5l2.5 2L14 9.5l2 2"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3zM19 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2zM5 16.5l.6 1.6 1.6.6-1.6.6L5 22l-.6-2.7-1.6-.6 1.6-.6L5 16.5z"/></symbol>
+  <symbol id="i-trend" viewBox="0 0 24 24"><path d="m4 16 5.5-5.5 3.5 3.5L20 7M15 7h5v5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4.5V11h-6.2"/></symbol>
+  <symbol id="i-whistle" viewBox="0 0 24 24"><path d="M3 10.5 14 7.8c.4-1 1.2-2 2.5-2.2a4 4 0 0 1 4.4 3.6c.2 1.9-1 3.6-2.8 4l-2.2.4-1.5 4.7a1.5 1.5 0 0 1-1.4 1H8.5a1.5 1.5 0 0 1-1.4-2l.5-1.5H5a2 2 0 0 1-2-2v-3.8z"/><circle cx="17.5" cy="9" r="1.2"/></symbol>
 </svg>
 
 <div id="app">
@@ -58,7 +81,6 @@
     <div class="brand">
       <svg class="brand-bolt"><use href="#i-bolt"/></svg>
       <span class="brand-name">СПОРТЧАТ</span>
-      <span class="brand-sub">AI</span>
     </div>
 
     <!-- глобальный поиск (десктоп): Enter отправляет текст в разбор -->
@@ -67,10 +89,10 @@
       <input id="globalSearch" type="text" placeholder="Поиск матчей, команд, турниров…" autocomplete="off" enterkeyhint="search">
     </div>
 
-    <div class="tablo-center">
-      <div class="tablo-cell status-cell">
+    <div class="tablo-center" data-empty>
+      <div class="tablo-cell status-cell" role="status" hidden>
         <span id="led" class="led led-ready"></span>
-        <span id="statusLabel" class="status-label">ГОТОВ</span>
+        <span id="statusLabel" class="status-label"></span>
         <span id="turnTimer" class="turn-timer" hidden></span>
       </div>
       <div class="tablo-sep"></div>
@@ -112,7 +134,7 @@
       <button class="tbtn" data-open="settings" title="Настройки движка">
         <svg><use href="#i-gear"/></svg><span class="hide-wide">Ещё</span>
       </button>
-      <button id="railToggle" class="tbtn only-narrow" title="Показать панель инструментов">
+      <button id="railToggle" class="tbtn" title="Показать панель инструментов" aria-label="Панель инструментов">
         <svg><use href="#i-folder"/></svg>
       </button>
       <button id="profileBtn" class="tbtn profile-btn" title="Профиль">
@@ -135,8 +157,12 @@
     <nav class="side-nav">
       <button class="nav-item" data-nav="events">
         <svg><use href="#i-cal"/></svg>
-        <span class="nv-t">Матчи<small>Топ события · Аналитика</small></span>
+        <span class="nv-t">Матч-центр<small>Расписание · Прогнозы</small></span>
         <b class="nv-badge" id="navMatches" hidden></b>
+      </button>
+      <button class="nav-item" data-nav="live">
+        <svg><use href="#i-activity"/></svg>
+        <span class="nv-t">Live-прогнозы<small>Счёт · Статистика · События</small></span>
       </button>
       <button class="nav-item" data-nav="tracker">
         <svg><use href="#i-ticket"/></svg>
@@ -162,9 +188,6 @@
         <div class="empty-note">Пока пусто. Начни первый разбор.</div>
       </div>
     </div>
-    <div class="side-foot">
-      <span class="sf-dot">●</span> Подключено · <span id="sideModel">…</span>
-    </div>
   </aside>
 
   <!-- ═══════════ АКТИВНЫЙ РАЗБОР (live-панель, Фаза 5) ═══════════ -->
@@ -188,7 +211,7 @@
       <div class="lp-summary" id="lpSummary">Разбор не запущен.</div>
     </div>
     <div class="lp-sec">
-      <div class="lp-cap">Уверенность модели</div>
+      <div class="lp-cap">Надёжность прогноза</div>
       <div class="lp-conf">
         <div class="lp-bar"><i id="lpConfBar" style="width:0%"></i></div>
         <b id="lpConfVal">—</b>
@@ -197,31 +220,56 @@
   </aside>
 
   <!-- ═══════════ Стадия чата ═══════════ -->
-  <main class="stage">
+  <main class="stage" id="mainContent" tabindex="-1">
     <div class="stage-scroll" id="stageScroll">
-      <div id="emptyState" class="empty-state">
-        <div class="hero-mark">
-          <svg class="hero-bolt"><use href="#i-bolt"/></svg>
-          <h1 class="hero-title">РАЗБОР НАЧИНАЕТСЯ ЗДЕСЬ</h1>
-          <p class="hero-sub">Спроси о матче, лиге или игроке — внутри работает AI-аналитик:
-            поиск в интернете, файлы, MCP-серверы и навыки.</p>
+      <section id="emptyState" class="chat-start" aria-labelledby="startHeading">
+        <div class="start-title">
+          <h1 id="startHeading">Какой матч разберём?</h1>
+          <svg class="start-play" viewBox="0 0 142 54" aria-hidden="true">
+            <g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round">
+              <path d="M7 39Q32 37 41 22T70 15Q87 21 91 33T129 11" stroke-dasharray="3 5"/>
+              <path d="M118 13l12-4-1 12" stroke-linejoin="round"/>
+              <circle cx="7" cy="39" r="4" fill="currentColor"/>
+              <circle cx="49" cy="14" r="4" fill="var(--bg)"/>
+              <g stroke="var(--text-3)"><path d="M20 9l8 8m0-8-8 8m36 24 8 8m0-8-8 8m35-40 8 8m0-8-8 8"/></g>
+            </g>
+          </svg>
         </div>
-        <div class="sport-chips" id="sportChips">
-          <button class="chip" data-prompt="Разбери предстоящий матч: форма команд, травмы, H2H, вероятности исходов. Начни с поиска свежих данных.">⚽ Футбол</button>
-          <button class="chip" data-prompt="Проанализируй хоккейный матч: серия, составы, вратари, спецбригады, коэффициент на тотал.">🏒 Хоккей</button>
-          <button class="chip" data-prompt="Разбери теннисный матч: покрытие, форма игроков, личные встречи, прогноз по сетам.">🎾 Теннис</button>
-          <button class="chip" data-prompt="Сравни баскетбольные команды: темп, трёхочковые, ротация скамейки, прогноз с форой.">🏀 Баскетбол</button>
-          <button class="chip" data-prompt="Проанализируй киберспортивный матч: мету патча, статистику карт, форму составов.">🎮 Киберспорт</button>
-          <button class="chip" data-prompt="Найди матчи выходных с завышенными коэффициентами: сравни вероятности по статистике с линиями букмекеров.">🎯 Поиск ценности</button>
+        <div id="startComposer"></div>
+        <div id="sportChips" class="start-prompts" role="group" aria-label="Шаблоны вопросов">
+          <button data-prompt="Разбери главный матч сегодняшнего дня. Сравни форму команд, потери в составах и вероятности исходов."><svg><use href="#i-whistle"/></svg>Матч дня</button>
+          <button data-prompt="Сравни форму двух команд за последние пять матчей, их xG и игру в обороне. Команды: "><svg><use href="#i-chart"/></svg>Сравнить команды</button>
+          <button data-prompt="Найди матчи на сегодня, где вероятность по статистике выше оценки букмекеров. Собери экспресс и объясни риски."><svg><use href="#i-ticket"/></svg>Собрать экспресс</button>
+          <button data-prompt="Разбери матч, который идёт сейчас. Проверь счёт, минуту и статистику, оцени вероятности исходов и тоталов."><svg><use href="#i-activity"/></svg>Live-прогноз</button>
         </div>
-      </div>
+        <section class="start-live" aria-label="Текущие матчи">
+          <div class="start-live-head">
+            <h2><i></i>Сейчас играют <span id="startCount"></span></h2>
+            <button type="button" id="startAll">Все Live <svg><use href="#i-arrow"/></svg></button>
+          </div>
+          <div id="startGames"><p>Загружаем матчи…</p></div>
+        </section>
+      </section>
       <div id="messages" class="messages"></div>
     </div>
 
     <div class="composer-wrap">
       <div class="composer notch" id="composer">
-        <textarea id="input" rows="1" placeholder="Например: разбери дерби в воскресенье — форма, потери, вероятности…"></textarea>
+        <textarea id="input" rows="1" aria-label="Вопрос о матче" placeholder="Назовите команды или задайте вопрос…"></textarea>
         <div class="composer-bar">
+          <div class="start-tools">
+            <label>
+              <select id="startSport" aria-label="Вставить вопрос по виду спорта">
+                <option value="">Вид спорта</option>
+                <option value="Проанализируй футбольный матч. Сравни тактику, составы и вероятности исходов. Матч: ">Футбол</option>
+                <option value="Разбери хоккейный матч. Сравни вратарей, спецбригады и вероятности тоталов. Матч: ">Хоккей</option>
+                <option value="Разбери теннисный матч с учётом покрытия, формы и личных встреч. Игроки: ">Теннис</option>
+                <option value="Сравни баскетбольные команды по темпу, трёхочковым и ротации. Оцени фору. Команды: ">Баскетбол</option>
+              </select>
+              <svg><use href="#i-chev"/></svg>
+            </label>
+            <button type="button" id="startSchedule"><svg><use href="#i-cal"/></svg>Матч-центр</button>
+          </div>
           <div class="composer-hints">
             <span class="kbd">Enter</span> отправить
             <span class="kbd">Shift+Enter</span> новая строка
@@ -230,8 +278,8 @@
             <button id="stopBtn" class="btn-stop" hidden title="Прервать генерацию">
               <svg><use href="#i-stop"/></svg> Стоп
             </button>
-            <button id="sendBtn" class="btn-send notch-sm">
-              Отправить <svg><use href="#i-send"/></svg>
+            <button id="sendBtn" class="btn-send notch-sm" aria-label="Отправить" title="Отправить (Enter)">
+              <span>Отправить</span> <svg><use href="#i-send"/></svg>
             </button>
           </div>
         </div>
@@ -245,7 +293,7 @@
     <section id="eventsView" class="events-view" hidden>
       <div class="events-head">
         <div class="events-cap">
-          <span class="pane-title">Предстоящие события</span>
+          <h1 class="pane-title">Предстоящие события</h1>
           <span class="pane-hint">футбол · sstats.net</span>
         </div>
         <div class="events-nav">
@@ -293,36 +341,66 @@
       </div>
     </section>
 
-    <!-- ═══════════ ЛЕНТА ПРОГНОЗОВ (редизайн Ф4) ═══════════ -->
-    <section id="feedView" class="feed-view" hidden>
-      <div class="feed-head">
-        <div class="feed-title-row">
-          <span class="pane-title">Лента прогнозов</span>
-          <span class="feed-src">sstats.net · Poisson-модель</span>
-          <button id="feedRefresh" class="mini-icon" title="Обновить ленту"><svg><use href="#i-clock"/></svg></button>
+    <!-- ═══════════ МАТЧ-ЦЕНТР (редизайн 2.0) ═══════════ -->
+    <section id="feedView" class="feed-view mc-view" hidden>
+      <section id="liveCenter" aria-label="Live-прогнозы" hidden></section>
+      <div class="mc-top">
+        <div class="mc-title-row">
+          <div class="mc-title-wrap">
+            <h1 class="mc-title">Матч-центр <span id="mcDemoBadge" class="mc-demo-badge" hidden>ДЕМО</span></h1>
+          </div>
+          <div class="mc-top-actions">
+            <button class="lc-link" data-open-live><i class="live-dot"></i>Live</button>
+            <span class="mc-source" id="mcSource" hidden>демо-данные · модель SportChat</span>
+            <button id="feedRefresh" class="mc-icon-btn" title="Обновить матч-центр" aria-label="Обновить матч-центр">
+              <svg><use href="#i-refresh"/></svg>
+            </button>
+          </div>
         </div>
-        <div id="feedLive" class="feed-live"></div>
-        <div class="feed-dates" id="feedDates"></div>
-        <div class="feed-hero" id="feedHero"></div>
-        <div class="feed-filters" id="feedFilters">
-          <button class="feed-filter active" data-f="all">Все матчи</button>
-          <button class="feed-filter" data-f="banker">Bankers</button>
-          <button class="feed-filter" data-f="express">Экспрессы</button>
-          <button class="feed-filter" data-f="ai">AI анализ</button>
+        <div class="mc-dates feed-dates" id="feedDates"></div>
+        <div class="mc-tools">
+          <label class="mc-search">
+            <svg><use href="#i-search"/></svg>
+            <input id="mcSearch" type="search" placeholder="Команда, турнир или страна…" autocomplete="off" aria-label="Поиск по матчам">
+          </label>
+          <select id="mcSort" class="mc-select" aria-label="Сортировка матчей">
+            <option value="time">По времени</option>
+            <option value="confidence">По уверенности</option>
+            <option value="value">По value</option>
+            <option value="odds">По коэффициенту</option>
+          </select>
+          <div class="mc-viewswitch" role="group" aria-label="Вид матчей">
+            <button type="button" data-view="grid" class="active" title="Карточки" aria-label="Карточки"><svg><use href="#i-grid"/></svg></button>
+            <button type="button" data-view="list" title="Список" aria-label="Список"><svg><use href="#i-list"/></svg></button>
+          </div>
         </div>
       </div>
-      <div class="feed-scroll">
-        <div id="feedExpress" class="feed-express"></div>
-        <div class="feed-table-wrap">
-          <table class="feed-table">
-            <thead><tr>
-              <th>Время</th><th class="ft-match">Матч</th><th>P1</th><th>X</th><th>P2</th>
-              <th>Рынок</th><th>Кэф</th><th>Fair</th><th>Value</th><th>Conf</th>
-            </tr></thead>
-            <tbody id="feedBody"></tbody>
-          </table>
-          <div class="feed-cards" id="feedCards"></div>
+      <div class="mc-scroll" id="mcScroll">
+        <div id="mcDemoNote" class="mc-demo-note" hidden></div>
+        <div class="mc-hero-grid">
+          <div id="mcTopMatch" class="mc-topmatch-slot"></div>
+          <div id="mcSidePanel" class="mc-side-slot"></div>
         </div>
+        <div class="mc-stats" id="feedHero"></div>
+        <div id="feedLive"></div>
+        <div id="mcEvents"></div>
+        <div class="mc-section-head">
+          <div class="mc-section-title">
+            <h3>Матчи и прогнозы</h3>
+            <span id="mcCount" class="mc-count"></span>
+          </div>
+          <div class="mc-leagues" id="mcLeagues"></div>
+        </div>
+        <div class="feed-filters mc-filters" id="feedFilters">
+          <button class="feed-filter active" data-f="all">Все матчи</button>
+          <button class="feed-filter" data-f="banker">Bankers</button>
+          <button class="feed-filter" data-f="value">Value</button>
+          <button class="feed-filter" data-f="ai">Прогнозы модели</button>
+          <button class="feed-filter" data-f="fav"><svg><use href="#i-star"/></svg> Избранное</button>
+        </div>
+        <div id="feedExpress" class="feed-express"></div>
+        <div id="mcMatches" class="mc-matches"></div>
+        <div id="mcEmpty" class="mc-empty" hidden></div>
       </div>
     </section>
 
@@ -330,7 +408,7 @@
     <section id="statsView" class="stats-view" hidden>
       <div class="feed-head">
         <div class="feed-title-row">
-          <span class="pane-title">Статистика</span>
+          <h1 class="pane-title">Статистика</h1>
           <span class="feed-src">трекер сигналов · журнал решений</span>
           <button id="statsRefresh" class="mini-icon" title="Обновить"><svg><use href="#i-clock"/></svg></button>
         </div>
@@ -343,7 +421,7 @@
     <section id="couponsView" class="coupons-view" hidden>
       <div class="feed-head">
         <div class="feed-title-row">
-          <span class="pane-title">Мои купоны</span>
+          <h1 class="pane-title">Мои купоны</h1>
           <span class="feed-src" id="cpLiveInfo">live-трекинг · обновление 20с</span>
           <button id="couponsRefresh" class="mini-icon" title="Обновить"><svg><use href="#i-clock"/></svg></button>
         </div>
@@ -447,13 +525,14 @@
   <!-- ═══════════ Нижняя навигация (только мобильные) ═══════════ -->
   <nav class="bottom-nav" id="bottomNav" aria-label="Навигация приложения">
     <button data-nav="chat" class="active"><svg><use href="#i-bolt"/></svg><span>Чат</span></button>
-    <button data-nav="events"><svg><use href="#i-cal"/></svg><span>События</span></button>
+    <button data-nav="events"><svg><use href="#i-cal"/></svg><span>Матчи</span></button>
+    <button data-nav="live"><svg><use href="#i-activity"/></svg><span>Live</span></button>
     <button data-nav="tracker"><svg><use href="#i-ticket"/></svg><span>Купоны</span></button>
     <button data-nav="profile"><svg><use href="#i-user"/></svg><span>Профиль</span></button>
   </nav>
 
   <div id="pwaHint" class="pwa-hint" hidden>
-    📲 Установи как приложение: <b>Поделиться → На экран «Домой»</b>
+    Установи как приложение: <b>Поделиться → На экран «Домой»</b>
     <button id="pwaHintClose" aria-label="Скрыть">✕</button>
   </div>
 

@@ -978,7 +978,7 @@ export function createEvents({ chat }) {
   }
 
   /* ---------- события UI ---------- */
-  toggleBtn.addEventListener('click', toggle);
+  toggleBtn.addEventListener('click', () => document.dispatchEvent(new CustomEvent('sc:open-match-center')));
   // только чипы дат с data-date — кнопка фильтра лиг тоже .ev-day, но дату не меняет
   document.querySelectorAll('.ev-day[data-date]').forEach((b) => {
     b.addEventListener('click', () => {

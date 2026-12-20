@@ -101,7 +101,7 @@ export function createStats() {
             <span class="myp-leg-score">${esc(l.score || '—')}</span>
           </div>`).join('')}
         <div class="myp-foot">
-          <span>Fair ${p.fair ?? '—'}x</span><span>EV +${p.ev ?? 0}%</span><span>P ${p.probability ?? '—'}%</span>
+          <span>Fair ${p.fair ?? '—'}x</span><span>EV ${p.ev > 0 ? '+' : ''}${p.ev ?? 0}%</span><span>P ${p.probability ?? '—'}%</span>
         </div>
       </div>`).join('')}</div>`;
   }
@@ -127,7 +127,7 @@ export function createStats() {
     $('#statsHero').innerHTML = hero(stats, decisions);
     body.innerHTML = `
       <div class="stats-sec notch">
-        <div class="stats-cap">📊 AI Track Record — история ведётся сервером, без правок задним числом</div>
+        <div class="stats-cap">История прогнозов сохраняется без правок задним числом</div>
         ${trackRecord(predictions, signalsList)}
       </div>
       <div class="stats-sec notch">

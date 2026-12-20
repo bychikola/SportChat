@@ -1,11 +1,18 @@
 /* Лента прогнозов (PLAN-REDESIGN Фаза 3): sstats upcoming + форма команд
- * → Poisson-модель → P1/X/P2, ТБ 2.5 → fair odds → value → confidence.
- * Классификация: Bankers / Express-кандидаты / AI-анализ.
+ * → калиброванная модель (server/model.js): линия букмекера как prior,
+ * статистика/xG — поправка → P1/X/P2, тоталы по предложенным линиям → fair
+ * odds → value → confidence. Классификация: Bankers / Фаворит / Модель.
  * Кэш ленты 60с, кэш формы 10 мин; запросы к API — через очередь с ретраями. */
 import express from 'express';
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 import { loadApiKey } from './sstats.js';
+import { eligibleLegs } from './express-picks.js';
+import { checkMatch, reviewPairs } from './express-context.js';
+import { demoFeed } from './demo.js';
+import {
+  extractOdds, completeTotalLines, calibrateMatch, selectPicks, modelConfidence,
+} from './model.js';
 
 const router = express.Router();
 const BASE = 'https://api.sstats.net';
@@ -26,10 +33,10 @@ let chain = Promise.resolve();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RETRYABLE = /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|HTTP 429|HTTP 5\d\d/i;
 
-async function sget(path, params, apiKey) {
+async function sget(path, params, apiKey, optional = false) {
   const attempt = async () => {
     const q = new URLSearchParams({ ...params, apikey: apiKey });
-    const r = await fetch(`${BASE}${path}?${q}`, { signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(`${BASE}${path}?${q}`, { signal: AbortSignal.timeout(optional ? 2500 : 15_000) });
     const t = await r.text();
     if (!r.ok) throw new Error(`HTTP ${r.status}: ${scrub(t).slice(0, 120)}`);
     return JSON.parse(t);
@@ -41,7 +48,7 @@ async function sget(path, params, apiKey) {
         return await attempt();
       } catch (e) {
         lastErr = e;
-        if (i < 2 && RETRYABLE.test(String(e?.message))) await sleep(350 * 2 ** i);
+        if (!optional && i < 2 && RETRYABLE.test(String(e?.message))) await sleep(350 * 2 ** i);
         else break;
       }
     }
@@ -58,67 +65,7 @@ async function sget(path, params, apiKey) {
 }
 let last = 0;
 
-/* ── Poisson ── */
-const pois = (k, l) => { let p = Math.exp(-l); for (let i = 1; i <= k; i++) p *= l / i; return p; };
-
-function marketProbs(lh, la) {
-  let p1 = 0, px = 0, p2 = 0, under = 0, both = 0, total = 0;
-  for (let h = 0; h <= 9; h++) {
-    for (let a = 0; a <= 9; a++) {
-      const p = pois(h, lh) * pois(a, la);
-      total += p;
-      if (h > a) p1 += p;
-      else if (h === a) px += p;
-      else p2 += p;
-      if (h + a <= 2) under += p;
-      if (h > 0 && a > 0) both += p;
-    }
-  }
-  const s = total || 1;
-  return { p1: p1 / s, px: px / s, p2: p2 / s, tb25: 1 - under / s, tm25: under / s, bttsYes: both / s, bttsNo: 1 - both / s };
-}
-
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
-
-/** Форма команды → λ голов: xG смешивается с фактическими голами (L1: xG-модель). */
-function expectedGoals(homeStats, awayStats) {
-  const mix = (ownXg, ownGoals, rivalConceded) =>
-    ((ownXg ?? ownGoals) + ownGoals + rivalConceded) / 3;
-  const lh = clamp(mix(homeStats.avgOddsXg, homeStats.avgScore, awayStats.avgConceded), 0.2, 4.2);
-  const la = clamp(mix(awayStats.avgOddsXg, awayStats.avgScore, homeStats.avgConceded), 0.2, 4.2);
-  const xg = Number.isFinite(homeStats.avgOddsXg) && Number.isFinite(awayStats.avgOddsXg);
-  return { lh, la, xg };
-}
-
-/** Кэфы 1X2, DC, ТБ/ТМ 2.5, ОЗ из сокращённых данных Games/list (L1). */
-function extractOdds(game) {
-  const out = {
-    h: null, x: null, a: null, over25: null, under25: null,
-    dc1x: null, dc12: null, dcx2: null, bttsYes: null, bttsNo: null,
-  };
-  for (const m of Array.isArray(game.odds) ? game.odds : []) {
-    for (const o of m.odds || []) {
-      const n = o.name || '';
-      const v = o.value;
-      if (m.marketId === 1) {
-        if (n === 'Home') out.h = v;
-        if (n === 'Draw') out.x = v;
-        if (n === 'Away') out.a = v;
-      } else if (m.marketId === 12) {
-        if (n === 'Home/Draw') out.dc1x = v;
-        if (n === 'Home/Away') out.dc12 = v;
-        if (n === 'Draw/Away') out.dcx2 = v;
-      } else if (m.marketId === 5) {
-        if (/over/i.test(n)) out.over25 = v;
-        if (/under/i.test(n)) out.under25 = v;
-      } else if (m.marketId === 8) {
-        if (/yes/i.test(n)) out.bttsYes = v;
-        if (/no/i.test(n)) out.bttsNo = v;
-      }
-    }
-  }
-  return out;
-}
 
 const LEAGUE_PRIORITY = /nations league|premier league|la liga|laliga|serie a|bundesliga|ligue 1|champions league|europa league|conference league|afcon|world cup|world cup qual|qualifiers|mls|brasileir|liga profesional|j1 league|j-league|k league|saudi|eredivisie|liga mx|primeira liga|championship|super lig|superliga|leagues cup|asian cup|u21|u23|women/i;
 
@@ -128,8 +75,37 @@ function candidateScore(g, odds) {
   let s = LEAGUE_PRIORITY.test(league) ? 10 : 0;
   const mid = [odds.h, odds.a].filter((v) => v >= 1.25 && v <= 3.4).length;
   s += mid * 2;
-  if (odds.over25 || odds.under25) s += 1;
+  if (odds.totals.size) s += 1;
   return s;
+}
+
+const isHalfLine = (L) => Number.isFinite(L) && Math.abs(L * 2 - Math.round(L * 2)) < 1e-9;
+const fmtLine = (L) => (Number.isInteger(L) ? `${L}.0` : String(L));
+const lineKey = (L) => String(L).replace('.', '');
+
+function round1x2(p1, px, p2) {
+  const pcts = [p1, px, p2].map((x) => Math.round(x * 100));
+  const diff = 100 - (pcts[0] + pcts[1] + pcts[2]);
+  if (diff !== 0) {
+    const idx = pcts.indexOf(Math.max(...pcts));
+    pcts[idx] += diff;
+  }
+  return { p1: pcts[0], px: pcts[1], p2: pcts[2] };
+}
+
+const signedPct = (fraction) => {
+  const n = Math.round(fraction * 100);
+  return `${n > 0 ? '+' : ''}${n}%`;
+};
+
+function teamFormLine(name, s) {
+  const parts = [];
+  if (s.gamesCount) parts.push(`${s.wins ?? 0}В-${s.draws ?? 0}Н-${s.loses ?? 0}П (${s.gamesCount} матчей)`);
+  if (Number.isFinite(s.avgScore)) {
+    parts.push(`${Number(s.avgScore).toFixed(2)} забито${Number.isFinite(s.avgConceded) ? `, ${Number(s.avgConceded).toFixed(2)} пропущено` : ''}`);
+  }
+  if (Number.isFinite(s.avgOddsXg)) parts.push(`xG ${Number(s.avgOddsXg).toFixed(2)}`);
+  return parts.length ? `${name}: ${parts.join(', ')}` : '';
 }
 
 async function buildFeed(date, apiKey) {
@@ -137,14 +113,14 @@ async function buildFeed(date, apiKey) {
   const list = await sget('/Games/list', { Upcoming: 'true', Date: date, Limit: 1000, Order: '1', TimeZone: 3 }, apiKey);
   const games = Array.isArray(list.data) ? list.data : [];
 
-  // 2. кандидаты с кэфами
+  // 2. кандидаты с полной линией 1X2
   const withOdds = games
     .map((g) => ({ g, odds: extractOdds(g) }))
     .filter((x) => x.odds.h && x.odds.a && x.odds.x);
   withOdds.sort((a, b) => candidateScore(b.g, b.odds) - candidateScore(a.g, a.odds));
   const candidates = withOdds.slice(0, CANDIDATES);
 
-  // 3. форма команд → рынки (пул по 4, кэш 10 мин)
+  // 3. форма команд → пул по 4, кэш 10 мин
   const enriched = [];
   let idx = 0;
   async function worker() {
@@ -170,106 +146,156 @@ async function buildFeed(date, apiKey) {
   }
   await Promise.all([worker(), worker(), worker(), worker()]);
 
-  // 4. Poisson → рынки → value → confidence (L1: честный confidence от полноты данных)
+  // 4. калиброванная модель → рынки → отбор прогноза и value
   const matches = [];
   const legsPool = [];
+  const valueIdeasPool = [];
   for (const { g, odds, stats } of enriched) {
     if (!stats?.home || !stats?.away) continue;
-    const { lh, la, xg } = expectedGoals(stats.home, stats.away);
-    const p = marketProbs(lh, la);
+    const cal = calibrateMatch(stats, odds);
+    const lines = completeTotalLines(odds).filter(isHalfLine);
+
+    // Сырые варианты (вероятности — доли 0..1)
+    const rawVariants = [];
+    const addV = (market, name, p, odd) => {
+      if (!Number.isFinite(p) || p <= 0 || !Number.isFinite(odd) || odd <= 1.001) return;
+      rawVariants.push({ market, name, p, odds: odd, fair: +(1 / p).toFixed(2), value: p * odd - 1 });
+    };
+    addV('1', 'Исход 1', cal.p1, odds.h);
+    addV('X', 'Ничья', cal.px, odds.x);
+    addV('2', 'Исход 2', cal.p2, odds.a);
+    if (odds.dc1x) addV('1x', 'Двойной шанс 1X', cal.p1 + cal.px, odds.dc1x);
+    if (odds.dc12) addV('12', 'Двойной шанс 12', cal.p1 + cal.p2, odds.dc12);
+    if (odds.dcx2) addV('x2', 'Двойной шанс X2', cal.px + cal.p2, odds.dcx2);
+    for (const L of lines) {
+      const t = cal.totals[L];
+      const oo = odds.totals.get(L);
+      if (!t || !oo) continue;
+      const ls = fmtLine(L);
+      addV(`tb${lineKey(L)}`, `Тотал больше ${ls}`, t.over, oo.over);
+      addV(`tm${lineKey(L)}`, `Тотал меньше ${ls}`, t.under, oo.under);
+    }
+    if (cal.btts && odds.bttsYes && odds.bttsNo) {
+      addV('btts_yes', 'Обе забьют — да', cal.btts.yes, odds.bttsYes);
+      addV('btts_no', 'Обе забьют — нет', cal.btts.no, odds.bttsNo);
+    }
+    if (!rawVariants.length) continue;
+
+    const { headline, tag, bestValue } = selectPicks(rawVariants);
+    if (!headline) continue;
+    const confidence = modelConfidence(cal, headline);
+    const finalTag = tag === 'banker' && confidence < 70 ? 'ai' : tag;
+    const r = round1x2(cal.p1, cal.px, cal.p2);
+
     const start = new Date(g.date);
     const time = start.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });
     const dayLabel = start.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'Europe/Moscow' });
 
-    // L1: confidence = полнота данных (форма/xG/линия) + запас на value; без иллюзии точности
-    const hasForm = Number.isFinite(stats.home.avgScore) && Number.isFinite(stats.away.avgScore);
-    const hasOdds = !!(odds.h && odds.a);
-    const conf = Math.round(clamp(
-      40 + (hasForm ? 20 : 0) + (xg ? 15 : 0) + (hasOdds ? 10 : 0),
-      40, 92,
-    ));
+    const homeName = g.homeTeam?.name || '';
+    const awayName = g.awayTeam?.name || '';
+    let note = null;
+    if (finalTag === 'favorite') {
+      const who = headline.market === '1' ? homeName : headline.market === '2' ? awayName : 'ничья';
+      note = `Явный фаворит — ${who}: кэф ${headline.odds} не даёт ценности (value ${signedPct(headline.value)}).`;
+      note += bestValue
+        ? ` Есть value-вариант: ${bestValue.name} @ ${bestValue.odds} (${Math.round(bestValue.p * 100)}%, value ${signedPct(bestValue.value)}).`
+        : ' Явных value-ставок по матчу нет.';
+    } else if (bestValue && bestValue.market !== headline.market) {
+      note = `Лучший value-вариант: ${bestValue.name} @ ${bestValue.odds} (${Math.round(bestValue.p * 100)}%, value ${signedPct(bestValue.value)}).`;
+    }
 
-    const mk = (key, nameRu, prob, odd) => {
-      if (!odd || !Number.isFinite(prob)) return null;
-      const value = prob * odd - 1;
-      return { market: key, name: nameRu, p: prob, odds: odd, fair: +(1 / prob).toFixed(2), value, conf };
-    };
-    const variants = [
-      mk('1', 'Исход 1', p.p1, odds.h),
-      mk('X', 'Ничья', p.px, odds.x),
-      mk('2', 'Исход 2', p.p2, odds.a),
-      mk('tb25', 'Тотал больше 2.5', p.tb25, odds.over25),
-      mk('tm25', 'Тотал меньше 2.5', p.tm25, odds.under25),
-      mk('btts_yes', 'Обе забьют — да', p.bttsYes, odds.bttsYes),
-      mk('btts_no', 'Обе забьют — нет', p.bttsNo, odds.bttsNo),
-      mk('1x', 'Двойной шанс 1X', p.p1 + p.px, odds.dc1x),
-      mk('12', 'Двойной шанс 12', p.p1 + p.p2, odds.dc12),
-      mk('x2', 'Двойной шанс X2', p.px + p.p2, odds.dcx2),
-    ].filter(Boolean).filter((v) => v.odds >= 1.15 && v.p >= 0.18);
+    // Текст «Открыть анализ»: форма, линия, модель, вывод — без выдумок
+    const insights = [];
+    const fl = [teamFormLine(homeName, stats.home), teamFormLine(awayName, stats.away)].filter(Boolean);
+    if (fl.length) insights.push(`Форма — ${fl.join('; ')}.`);
+    if (cal.market) {
+      insights.push(`Линия 1X2: ${odds.h} / ${odds.x} / ${odds.a} → вероятность рынка без маржи ${Math.round(cal.market.p1 * 100)}% / ${Math.round(cal.market.px * 100)}% / ${Math.round(cal.market.p2 * 100)}%.`);
+    }
+    const weakStats = cal.weight < 0.05 && cal.divergence != null && cal.divergence > 0.15;
+    insights.push(`Модель: ${r.p1}% / ${r.px}% / ${r.p2}% (xG ${cal.lambda.lh.toFixed(2)} : ${cal.lambda.la.toFixed(2)}); поправка по форме ${(cal.weight * 100).toFixed(0)}%${weakStats ? ' — статистика расходится с линией, приоритет у линии' : ''}.`);
+    if (note) insights.push(`Вывод: ${note}`);
 
-    if (!variants.length) continue;
-    variants.sort((a, b) => b.value - a.value);
-    const best = variants[0];
-    // Banker — редкий знак качества, а не каждая вторая нога
-    const tag = best.value >= 0.05 && best.conf >= 75 && best.odds <= 2.6 ? 'banker' : 'ai';
+    // Варианты для таблицы в модалке: по вероятности, главный прогноз помечен
+    const sortedVariants = [...rawVariants].sort((a, b) => b.p - a.p || b.value - a.value);
+    const topVariants = sortedVariants.slice(0, 14);
+    if (!topVariants.some((v) => v.market === headline.market)) {
+      topVariants[topVariants.length - 1] = headline;
+    }
+    const variantsOut = topVariants.map((v) => ({
+      market: v.market, name: v.name,
+      p: Math.round(v.p * 100), odds: v.odds, fair: +v.fair.toFixed(2),
+      value: Math.round(v.value * 100), conf: confidence,
+      isPick: v.market === headline.market,
+    }));
+
+    // Рейтинг для героя дня: уверенность + реальная value-идея + топ-лига,
+    // явные фавориты с кэфом <1.25 героями не становятся
+    const leagueTop = LEAGUE_PRIORITY.test(g.season?.league?.name || '') ? 1 : 0;
+    let rating = confidence * 0.5 + leagueTop * 8;
+    if (bestValue) rating += clamp(bestValue.value, 0, 0.2) * 180 + bestValue.p * 18;
+    if (headline.odds < 1.25) rating -= 35;
+    if (headline.p < 0.4) rating -= 8;
 
     const match = {
       id: g.id,
       time,
       day: dayLabel,
-      home: g.homeTeam?.name || '',
-      away: g.awayTeam?.name || '',
+      home: homeName,
+      away: awayName,
+      homeId: g.homeTeam?.id, awayId: g.awayTeam?.id,
       league: g.season?.league?.name || '',
       country: g.season?.league?.country?.name || '',
-      p1: Math.round(p.p1 * 100),
-      px: Math.round(p.px * 100),
-      p2: Math.round(p.p2 * 100),
-      market: best.name,
-      marketKey: best.market,
-      odds: best.odds,
-      fair: best.fair,
-      value: Math.round(best.value * 100),
-      confidence: best.conf,
-      tag,
+      p1: r.p1, px: r.px, p2: r.p2,
+      market: headline.name,
+      marketKey: headline.market,
+      odds: headline.odds,
+      fair: +headline.fair.toFixed(2),
+      value: Math.round(headline.value * 100),
+      confidence,
+      tag: finalTag,
+      pMarket: Math.round(headline.p * 100),
+      odds1x2: { h: odds.h, x: odds.x, a: odds.a },
+      bestValue: bestValue ? {
+        market: bestValue.market, name: bestValue.name,
+        p: Math.round(bestValue.p * 100), odds: bestValue.odds,
+        fair: +bestValue.fair.toFixed(2), value: Math.round(bestValue.value * 100),
+      } : null,
+      note,
+      insights,
+      rating: Math.round(rating * 10) / 10,
+      xg: { home: +cal.lambda.lh.toFixed(2), away: +cal.lambda.la.toFixed(2) },
+      avgGoals: Number.isFinite(stats.home.avgScore) && Number.isFinite(stats.away.avgScore) ? {
+        home: { for: +Number(stats.home.avgScore).toFixed(2), against: +Number(stats.home.avgConceded ?? 0).toFixed(2) },
+        away: { for: +Number(stats.away.avgScore).toFixed(2), against: +Number(stats.away.avgConceded ?? 0).toFixed(2) },
+      } : undefined,
+      variants: variantsOut,
     };
     matches.push(match);
-    for (const v of variants.slice(0, 3)) {
-      if (v.value > 0.02) legsPool.push({ match: `${match.home} — ${match.away}`, gameId: match.id, market: v.name, key: v.market, start: `${match.time} · ${match.day}`, p: v.p, odds: v.odds, value: v.value });
+
+    legsPool.push(...eligibleLegs(g, stats, cal, odds, rawVariants, `${time} · ${dayLabel}`));
+    if (bestValue) {
+      valueIdeasPool.push({
+        id: g.id, home: homeName, away: awayName,
+        league: g.season?.league?.name || '', country: g.season?.league?.country?.name || '',
+        market: bestValue.name, marketKey: bestValue.market,
+        odds: bestValue.odds, p: Math.round(bestValue.p * 100),
+        value: Math.round(bestValue.value * 100), _score: bestValue.vScore,
+      });
     }
   }
 
-  matches.sort((a, b) => (a.time < b.time ? -1 : 1));
+  matches.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
   console.error(`[feed] ${date}: games=${games.length} withOdds=${withOdds.length} candidates=${candidates.length} enriched=${enriched.length} matches=${matches.length}`);
 
-  // 5. экспресс дня: жадный набор топ-ног по value, по одной на матч, итог ≤ 8
-  console.error(`[feed] legsPool=${legsPool.length} legs-ready=${matches.length}`);
-  legsPool.sort((a, b) => b.value - a.value);
-  const used = new Set();
-  const legs = [];
-  let oddsAcc = 1, pAcc = 1;
-  for (const leg of legsPool) {
-    if (legs.length >= 3) break;
-    if (used.has(leg.gameId)) continue;
-    const nextOdds = oddsAcc * leg.odds;
-    if (leg.odds > 4.5 || nextOdds > 8 || leg.p < 0.25) continue; // монстры-кэфы блокируют набор
-    used.add(leg.gameId);
-    legs.push(leg);
-    oddsAcc = nextOdds;
-    pAcc = pAcc * leg.p;
-  }
-  console.error(`[feed] legs собрано=${legs.length} oddsAcc=${oddsAcc.toFixed(2)}`);
-  const express = legs.length >= 2 ? {    legs,
-    odds: +oddsAcc.toFixed(2),
-    fair: +(1 / pAcc).toFixed(2),
-    ev: Math.round((pAcc * oddsAcc - 1) * 100),
-    probability: Math.round(pAcc * 100),
-    risk: (() => {
-      const weakest = [...legs].sort((a, b) => a.p - b.p)[0];
-      return `Самая слабая нога — ${weakest.match} (${weakest.market}, P ${Math.round(weakest.p * 100)}%). Проверь стартовые составы перед матчем.`;
-    })(),
-  } : null;
+  // 5. Сравнение пар и проверка выбранных матчей перед публикацией.
+  const getContext = (path, params) => sget(path, params, apiKey, true);
+  const { express, expressReview } = await reviewPairs(legsPool, leg => checkMatch(leg, getContext));
 
-  // 6. hero-агрегаты
+  // 6. value-идеи дня (только реальные: кэфы 1.20–4.50, P≥25%, value 2–40%)
+  valueIdeasPool.sort((a, b) => b._score - a._score);
+  const valueIdeas = valueIdeasPool.slice(0, 4).map(({ _score, ...x }) => x);
+
+  // 7. hero-агрегаты
   const bankers = matches.filter((m) => m.tag === 'banker').length;
   const topConf = [...matches].sort((a, b) => b.confidence - a.confidence).slice(0, 10);
   const confidence = topConf.length ? Math.round(topConf.reduce((a, m) => a + m.confidence, 0) / topConf.length) : 0;
@@ -280,7 +306,8 @@ async function buildFeed(date, apiKey) {
     generatedAt: new Date().toISOString(),
     total: games.length,
     hero: { bankers, expressOdds: express?.odds ?? 0, expressEv: express?.ev ?? 0, confidence },
-    express,
+    express, expressReview,
+    valueIdeas,
     matches,
   };
 }
@@ -289,10 +316,13 @@ const validDate = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? s : null
 
 router.get('/', async (req, res) => {
   const apiKey = loadApiKey();
-  if (!apiKey) return res.status(501).json({ error: 'Ключ SStats не настроен' });
   const date = validDate(req.query.date) || new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
+  // Без ключа SStats отдаём демо-ленту в том же формате — интерфейс остаётся живым.
+  if (!apiKey) return res.json(demoFeed(date));
+  const refresh = req.query.refresh === '1';
   const hit = feedCache.get(date);
-  if (hit && Date.now() - hit.at < FEED_TTL) return res.json(hit.payload);
+  if (!refresh && hit && Date.now() - hit.at < FEED_TTL &&
+      (!hit.payload.express || hit.payload.express.expiresAt > Date.now())) return res.json(hit.payload);
   try {
     const payload = await buildFeed(date, apiKey);
     feedCache.set(date, { at: Date.now(), payload });

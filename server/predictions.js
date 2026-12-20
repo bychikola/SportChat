@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadApiKey } from './sstats.js';
+import { liveSnapshot } from './match.js';
+import { markets, selection } from '../public/js/livefilters.js';
 import { outcomeFor } from './signals.js';
 import { fetchLiveMap, presumedFor, liveStage, fmtStart, publishIfChanged } from './live.js';
 import { authUser } from './auth.js';
@@ -20,6 +22,7 @@ function readAll() {
   try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return { version: 1, seqNext: 1, predictions: [] }; }
 }
 function writeAll(list) {
+  fs.mkdirSync(path.dirname(FILE), { recursive: true });
   fs.writeFileSync(FILE, JSON.stringify(list, null, 2), 'utf8');
 }
 
@@ -51,7 +54,7 @@ async function enrichLive(list, apiKey) {
     const legStatuses = (p.legs || []).map((l) => l.status);
     if (legStatuses.includes('lost')) p.status = 'lost';
     else if (legStatuses.length && legStatuses.every((s) => s === 'won')) p.status = 'won';
-    else if (legStatuses.length && legStatuses.every((s) => s !== 'pending')) p.status = 'void';
+    else if (legStatuses.length && legStatuses.every((s) => s === 'void')) p.status = 'void';
     else if (legStatuses.includes('live')) p.status = 'live';
   }
   if (changed) writeAll(list);
@@ -84,12 +87,15 @@ async function autoCheck(list, liveMap) {
       game = j?.data?.game ?? j?.data ?? j;
     } catch { /* сетевой сбой — попробуем в следующий раз */ }
     console.error(`[coupons] ${gid}: status=${game?.status} (${game?.statusName}) ${game?.homeResult}:${game?.awayResult}`);
-    if (!game || !(Number(game.status) >= 8 || /finished|ended/i.test(String(game.statusName)))) continue;
+    if (!game) continue;
+    const cancelled = [14, 15].includes(Number(game.status));
+    if (!cancelled && (![8, 9, 10].includes(Number(game.status)) ||
+        game.homeResult == null || game.awayResult == null)) continue;
     for (const p of list.predictions) {
       for (const leg of p.legs || []) {
         if (String(leg.gameId) !== String(gid) || (leg.status !== 'pending' && leg.status !== 'live')) continue;
-        const res = outcomeFor(leg.key, game);
-        if (res) { leg.status = res; leg.score = `${game.homeResult}:${game.awayResult}`; leg.live = null; }
+        const res = cancelled ? 'void' : outcomeFor(leg.key, game);
+        if (res) { leg.status = res; leg.score = cancelled ? '—' : `${game.homeResult}:${game.awayResult}`; leg.live = null; }
         if (!leg.start) leg.start = fmtStart(game.date);
       }
     }
@@ -212,10 +218,67 @@ router.get('/', async (req, res) => {
   res.json({ ok: true, predictions: [...list.predictions].reverse() });
 });
 
+// Только учёт внутри SportChat. Клиент подтверждает показанную котировку,
+// матч, рынок и коэффициент для записи берём из свежего ответа сервера.
+const liveKeys = { p1: '1', px: 'x', p2: '2', tb25: 'tb25', tm25: 'tm25', bttsYes: 'btts_yes', bttsNo: 'btts_no' };
+
+router.post('/live', async (req, res) => {
+  const { gameId, market, amount, odds, score, requestId } = req.body || {};
+  if (!/^\d+$/.test(String(gameId)) || typeof market !== 'string' || !Object.hasOwn(liveKeys, market) ||
+      typeof requestId !== 'string' || !/^[a-z0-9-]{16,64}$/i.test(requestId)) {
+    return res.status(400).json({ error: 'Проверьте матч и рынок.' });
+  }
+  if (!Number.isFinite(amount) || amount <= 0 || !/^\d+(\.\d{1,2})?$/.test(String(amount)) ||
+      !Number.isSafeInteger(Math.round(amount * 100))) {
+    return res.status(400).json({ error: 'Укажите положительную сумму в рублях с точностью до копеек.' });
+  }
+  const apiKey = loadApiKey();
+  if (!apiKey) return res.status(409).json({ error: 'В деморежиме live-ставки недоступны.' });
+  let userId = null;
+  try { userId = (await authUser(req))?.id || null; } catch { /* локальная сессия */ }
+  const findExisting = list => list.predictions.find(p => p.requestId === requestId && p.userId === userId);
+  const existing = findExisting(readAll());
+  if (existing) return res.json({ ok: true, id: existing.id });
+  let d;
+  try { d = await liveSnapshot(String(gameId), apiKey, true); }
+  catch { return res.status(502).json({ error: 'Не удалось проверить линию. Повторите попытку.' }); }
+  if (!d.live || String(d.match.id) !== String(gameId)) {
+    return res.status(409).json({ error: 'Матч больше не в эфире.' });
+  }
+  const pick = selection(d, market);
+  if (!pick.price || pick.price !== odds || d.match.score !== score) {
+    return res.status(409).json({ error: 'Изменился счёт или кэф. Проверьте обновлённые условия.' });
+  }
+  const g = d.match;
+  const id = await withStore(async () => {
+    const list = readAll();
+    const duplicate = findExisting(list);
+    if (duplicate) return duplicate.id;
+    const createdAt = new Date().toISOString();
+    const day = createdAt.slice(0, 10).replace(/-/g, '');
+    const id = `LIVE-${day}-${String(list.seqNext || 1).padStart(3, '0')}`;
+    list.seqNext = (list.seqNext || 1) + 1;
+    const leg = {
+      gameId: String(g.id), match: `${g.home} — ${g.away}`, market: markets[market][0],
+      key: liveKeys[market], pick: pick.title, odds: pick.price, start: g.start, status: 'live',
+      live: { score: g.score, minute: g.minute, stage: g.stage },
+    };
+    list.predictions.push({
+      id, userId, requestId, amount, odds: pick.price, probability: pick.percent,
+      source: 'live', status: 'live', createdAt, legs: [leg],
+      placed: { score: g.score, minute: g.minute, source: d.model.liveSource },
+    });
+    await persist(list);
+    publishIfChanged({ predictions: [...list.predictions].reverse() });
+    return id;
+  });
+  res.json({ ok: true, id });
+});
+
 router.post('/', async (req, res) => {
   const b = req.body || {};
   const legs = Array.isArray(b.legs) ? b.legs : [];
-  if (legs.length < 2) return res.status(400).json({ error: 'Экспресс — минимум 2 ноги' });
+  if (legs.length < 1) return res.status(400).json({ error: 'Нужна хотя бы одна нога прогноза' });
   // К5: user_id — серверно из Bearer-токена, клиентскому полю не верим
   let authedId = null;
   try { authedId = (await authUser(req))?.id || null; } catch { /* аноним */ }
