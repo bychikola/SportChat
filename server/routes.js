@@ -1,8 +1,9 @@
 import express from 'express';
 import fs from 'node:fs';
-import { execFile } from 'node:child_process';
+import { requireUser, requireAdmin } from './access.js';
+import { defaultTier, tierIds, tiers, effortIds, readTierAssignments, saveTierAssignment } from './model-tiers.js';
 import {
-  WORKSPACE, readSessions, deleteSession, readTranscript,
+  readSessions, deleteSession, readTranscript,
   readMcp, writeMcp, normalizeServer,
   readSkills, writeSkill, deleteSkill,
   readSettingsRaw, writeSettingsRaw, readClaudeMd, writeClaudeMd,
@@ -13,10 +14,11 @@ import {
 } from './store.js';
 import sstatsRouter from './sstats.js';
 import signalsRouter from './signals.js';
-import authRouter from './auth.js';
+import authRouter, { beta, betaInvites } from './auth.js';
 import feedRouter from './feed.js';
 import predictionsRouter from './predictions.js';
 import matchRouter from './match.js';
+import { pilotRoutes } from './pilot.js';
 
 const router = express.Router();
 
@@ -26,29 +28,73 @@ router.use('/auth', authRouter);
 router.use('/feed', feedRouter);
 router.use('/predictions', predictionsRouter);
 router.use('/match', matchRouter);
+router.use('/pilot', pilotRoutes());
+router.use('/admin/beta-invites', requireUser, requireAdmin, (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  if (!beta.unique) return res.status(404).json({ error:'Одноразовые ссылки ещё не включены.' });
+  next();
+});
+router.get('/admin/beta-invites', (_req, res) => res.json({ invites:betaInvites.list() }));
+router.post('/admin/beta-invites', (req, res) => {
+  const label = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
+  const days = req.body?.days ?? 7;
+  if (label.length > 80 || !Number.isInteger(days) || days < 1 || days > 14) {
+    return res.status(400).json({ error:'Укажи подпись до 80 символов и срок от 1 до 14 дней.' });
+  }
+  const result = betaInvites.create(label, days);
+  if (!result) return res.status(409).json({ error:'Достигнут лимит приглашений.' });
+  return res.status(201).json(result);
+});
+router.delete('/admin/beta-invites/:id', (req, res) => {
+  if (!betaInvites.revoke(req.params.id)) return res.status(409).json({ error:'Эту ссылку уже нельзя отозвать.' });
+  return res.json({ ok:true });
+});
+
 
 /* ---------- meta & sessions ---------- */
 
 router.get('/meta', (req, res) => {
   res.json({
-    workspace: WORKSPACE,
     sdkVersion: JSON.parse(fs.readFileSync(new URL('../node_modules/@anthropic-ai/claude-agent-sdk/package.json', import.meta.url), 'utf8')).version,
   });
 });
 
+router.get('/model-tiers', (_req, res) => {
+  res.json({ defaultTier, modes: tierIds.map(id => ({ id, label: tiers[id] })) });
+});
+
+router.use('/sessions', requireUser, (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
 router.get('/sessions', (req, res) => {
-  res.json(readSessions());
+  res.json(readSessions(req.user.id));
 });
 
 router.delete('/sessions/:id', (req, res) => {
-  deleteSession(req.params.id);
+  if (!deleteSession(req.user.id, req.params.id)) return res.status(404).json({ error: 'Сессия не найдена' });
   res.json({ ok: true });
 });
 
 router.get('/sessions/:id/transcript', (req, res) => {
-  const data = readTranscript(req.params.id);
+  const data = readTranscript(req.user.id, req.params.id);
   if (!data) return res.status(404).json({ error: 'История сессии не найдена' });
   res.json(data);
+});
+
+// Global runtime configuration is server-admin only. The CLI console is not exposed.
+router.use(['/config', '/plugins', '/providers', '/providers-active', '/providers-custom'], requireUser, requireAdmin, (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
+router.get('/config/model-tiers', (_req, res) => {
+  res.json({ assignments: readTierAssignments(), efforts: effortIds });
+});
+
+router.put('/config/model-tiers/:tier', (req, res) => {
+  try {
+    const assignment = saveTierAssignment(req.params.tier, req.body, ensureBuiltins(readProviders()).providers);
+    res.json({ ok: true, assignment });
+  } catch (e) {
+    if (e instanceof TypeError) return res.status(400).json({ error: e.message });
+    res.status(500).json({ error: 'Не удалось сохранить режим.' });
+  }
 });
 
 /* ---------- MCP servers ---------- */
@@ -327,48 +373,6 @@ router.put('/config/settings', (req, res) => {
   } catch (e) {
     res.status(400).json({ error: `Некорректный JSON: ${e.message}` });
   }
-});
-
-/* ---------- CLI console (non-interactive claude commands) ---------- */
-
-const CLI_FORBIDDEN = /[;&|`$><%^!\r\n"]/;
-
-/** Tokenize a validated command line into argv (quote-aware, no shell involved afterwards). */
-function tokenize(cmdLine) {
-  const tokens = [];
-  const re = /(?:[^\s"]+|"[^"]*")+/g;
-  for (const match of cmdLine.match(re) || []) {
-    tokens.push(match.replace(/^"|"$/g, ''));
-  }
-  return tokens;
-}
-
-router.post('/cli/run', (req, res) => {
-  const cmd = String(req.body?.command || '').trim().replace(/\s+/g, ' ');
-  if (!cmd) return res.status(400).json({ error: 'Пустая команда' });
-  if (!/^claude(\s|$)/.test(cmd)) {
-    return res.status(400).json({ error: 'Разрешены только команды, начинающиеся с "claude" — например: claude mcp list' });
-  }
-  if (CLI_FORBIDDEN.test(cmd)) {
-    return res.status(400).json({ error: 'Кавычки, цепочки команд и спецсимволы запрещены' });
-  }
-  const [, ...args] = tokenize(cmd);
-  // windowsShim: on Windows `claude` is usually claude.cmd — needs shell to launch,
-  // but every argument was individually validated above (no metacharacters allowed).
-  execFile('claude', args, {
-    cwd: WORKSPACE,
-    timeout: 90_000,
-    maxBuffer: 1024 * 512,
-    shell: process.platform === 'win32',
-    windowsHide: true,
-  }, (err, stdout, stderr) => {
-    res.json({
-      ok: !err,
-      code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
-      stdout: (stdout || '').slice(-20_000),
-      stderr: (stderr || '').slice(-8_000),
-    });
-  });
 });
 
 export default router;

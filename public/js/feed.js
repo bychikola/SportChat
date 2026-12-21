@@ -3,8 +3,11 @@
  * Работает с /api/feed и /api/match/now/list; при отсутствии ключа SStats бэкенд
  * отдаёт демо-данные с флагом demo — интерфейс помечает их бейджем «ДЕМО». */
 import { $, esc, toast, rejectReasons, trapFocus } from './util.js';
+import { personalStorage } from './account-storage.js';
 import { api } from './api.js';
 import { createLiveCenter, phase } from './live.js';
+import { latestFeedRequest } from './latest-feed-request.js';
+import { resolveMatchNotification } from './match-notification-link.js';
 
 const FAV_KEY = 'sc_favMatches';
 
@@ -70,12 +73,12 @@ function formDots(form) {
 
 function readFavs() {
   try {
-    const arr = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+    const arr = JSON.parse(personalStorage.getItem(FAV_KEY) || '[]');
     return new Set(Array.isArray(arr) ? arr.map(String) : []);
   } catch { return new Set(); }
 }
 function writeFavs(set) {
-  try { localStorage.setItem(FAV_KEY, JSON.stringify([...set])); } catch { /* ignore */ }
+  try { personalStorage.setItem(FAV_KEY, JSON.stringify([...set])); } catch { /* ignore */ }
 }
 
 function signed(v, suffix = '%') {
@@ -117,9 +120,9 @@ function marketProbability(m) {
 
 function logDecision(entry) {
   try {
-    const arr = JSON.parse(localStorage.getItem('sc_signalDecisions') || '[]');
+    const arr = JSON.parse(personalStorage.getItem('sc_signalDecisions') || '[]');
     arr.unshift({ ...entry, at: new Date().toISOString() });
-    localStorage.setItem('sc_signalDecisions', JSON.stringify(arr.slice(0, 200)));
+    personalStorage.setItem('sc_signalDecisions', JSON.stringify(arr.slice(0, 200)));
   } catch { /* ignore */ }
 }
 
@@ -139,8 +142,14 @@ export function createFeed() {
     viewMode: localStorage.getItem('sc_mc_view') === 'list' ? 'list' : 'grid',
     loading: false,
     error: null,
+    fetchedAt: null,
     favs: readFavs(),
   };
+
+  document.addEventListener('sportchat:storage-scope', () => {
+    state.favs = readFavs();
+    if (state.data) renderMatches();
+  });
 
   const isOpen = () => document.body.classList.contains('feed-open');
 
@@ -161,29 +170,98 @@ export function createFeed() {
     if (empty) empty.hidden = true;
   }
 
+  const requests = latestFeedRequest({ timeoutMs:30_000 });
+  let requestedMatch = null;
+  let matchLinkRequest;
+  function cancelMatchLink() {
+    matchLinkRequest?.abort();
+    matchLinkRequest = null;
+    requestedMatch = null;
+  }
+  function showRequestedMatch() {
+    if (!requestedMatch || !isOpen()) return false;
+    const id = requestedMatch;
+    requestedMatch = null;
+    matchLinkRequest?.abort();
+    const request = matchLinkRequest = new AbortController();
+    const timeout = setTimeout(() => request.abort('timeout'), 8000);
+    const date = state.date;
+    void resolveMatchNotification({
+      id, feed:state.data, signal:request.signal,
+      readLive: ({ signal }) => api('/match/now/list', { signal }),
+    }).then(result => {
+      if (matchLinkRequest !== request || !isOpen() || state.date !== date) return;
+      if (result.view === 'preview') openMatchModal(result.match);
+      else if (result.view === 'live') showLive(result.id);
+      else if (result.view === 'missing') toast('Матча нет ни среди предстоящих, ни в Live.', 'info');
+      else if (result.view === 'unavailable' || request.signal.reason === 'timeout') {
+        toast('Не удалось проверить Live. Открой Live-прогнозы, чтобы попробовать снова.', 'info');
+      }
+    }).finally(() => {
+      clearTimeout(timeout);
+      if (matchLinkRequest === request) matchLinkRequest = null;
+    });
+    return true;
+  }
+
   async function load(refresh = false) {
-    if (state.loading) return;
     const requestedDate = state.date;
+    const request = requests.begin(requestedDate);
+    if (!request) return;
     state.loading = true;
+    const previous = state.data;
+    const button = $('#feedRefresh');
+    if (button) button.disabled = true;
     state.error = null;
-    skeleton();
+    renderRefresh('Обновляю данные…');
+    if (!previous) {
+      renderDemo();
+      skeleton();
+    }
     try {
-      const [feed, live] = await Promise.all([
-        api(`/feed?date=${encodeURIComponent(state.date)}${refresh ? '&refresh=1' : ''}`),
-        api('/match/now/list').catch(() => ({ games: [], events: [] })),
-      ]);
-      if (state.date !== requestedDate) return;
+      const feed = await api(`/feed?date=${encodeURIComponent(requestedDate)}${refresh ? '&refresh=1' : ''}`, { signal:request.signal });
+      if (!request.current() || state.date !== requestedDate) return;
+      if (request.timedOut()) throw new Error('Время ожидания истекло');
       state.data = feed;
-      state.live = live;
+      state.fetchedAt = new Date();
       renderAll();
+      renderRefresh('');
+      if (!showRequestedMatch() && !compactFeed()) void refreshLive();
     } catch (e) {
-      state.error = e.message || 'Ошибка загрузки';
-      renderError(state.error);
+      if (!request.current() || state.date !== requestedDate) return;
+      state.error = request.timedOut() ? 'Время ожидания истекло. Попробуй обновить матч-центр.' : e.message || 'Ошибка загрузки';
+      if (previous) {
+        const time = state.fetchedAt?.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        const notice = request.timedOut() ? 'Обновление заняло слишком много времени.' : 'Не удалось обновить.';
+        renderRefresh(notice + ' Показаны последние данные' + (time ? ' на ' + time : '') + '.', true);
+      } else {
+        renderRefresh('');
+        renderError(state.error);
+      }
+      showRequestedMatch();
     } finally {
-      state.loading = false;
-      if (state.date !== requestedDate) load();
+      if (request.finish()) {
+        state.loading = false;
+        if (button) button.disabled = false;
+      }
     }
   }
+
+  function renderRefresh(message, retry = false) {
+    const box = $('#mcRefreshNote');
+    if (!box) return;
+    box.hidden = !message;
+    box.textContent = message;
+    if (retry) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Повторить';
+      btn.addEventListener('click', () => load(true));
+      box.append(' ', btn);
+    }
+  }
+
+  const compactFeed = () => !!(state.query.trim() || state.filter !== 'all' || state.league !== 'all');
 
   async function refreshLive() {
     try {
@@ -239,11 +317,9 @@ export function createFeed() {
     if (note) {
       note.hidden = !demo;
       if (demo) {
-        note.innerHTML = `
-          <svg><use href="#i-info"/></svg>
-          <span>${esc(state.data.demoMessage || 'Демо-режим: ключ SStats не настроен.')}
-            <b>Матчи и коэффициенты — демонстрационные.</b> Добавь <code>SSTATS_API_KEY</code> в <code>.env</code>, чтобы видеть реальную линию.</span>`;
+        note.innerHTML = '<svg aria-hidden="true"><use href="#i-info"/></svg><span><b>Демонстрационные данные.</b> Матчи и коэффициенты здесь показаны для примера.</span>';
       }
+
     }
   }
 
@@ -251,17 +327,20 @@ export function createFeed() {
     const box = $('#feedDates');
     if (!box) return;
     const today = mskDate(0);
+    const prevFocus = box.contains(document.activeElement) ? document.activeElement?.dataset.date : null;
+    const visible = new Set([-2,-1,0,1,2].map(mskDate));
+    visible.add(state.date);
     const parts = [];
-    for (let off = -2; off <= 2; off++) {
-      const d = mskDate(off);
+    for (const d of [...visible].sort()) {
       const l = dateLabel(d);
       parts.push(`
-        <button type="button" class="mc-date${d === state.date ? ' active' : ''}${d === today ? ' is-today' : ''}" data-date="${d}">
+        <button type="button" class="mc-date${d === state.date ? ' active' : ''}${d === today ? ' is-today' : ''}" data-date="${esc(d)}" aria-pressed="${d === state.date}">
           <span class="mcd-top">${esc(l.top)}</span>
           <span class="mcd-bottom">${esc(l.bottom)}</span>
         </button>`);
     }
     box.innerHTML = parts.join('');
+    if (prevFocus) [...box.querySelectorAll('button[data-date]')].find(btn => btn.dataset.date === prevFocus)?.focus({ preventScroll:true });
   }
 
   function topMatch() {
@@ -587,6 +666,7 @@ export function createFeed() {
   }
 
   function renderMatches() {
+    view.classList.toggle('mc-focus-results', compactFeed());
     if (!state.data) return;
     const list = filteredList();
     const total = (state.data.matches || []).length;
@@ -599,11 +679,12 @@ export function createFeed() {
       if (empty) {
         empty.hidden = false;
         const isFav = state.filter === 'fav';
+        const emptyDay = !total && !compactFeed();
         empty.innerHTML = `
           <div class="mc-empty-icon"><svg><use href="#i-${isFav ? 'star' : 'search'}"/></svg></div>
-          <h4>${isFav ? 'В избранном пока пусто' : 'Ничего не найдено'}</h4>
-          <p>${isFav ? 'Нажми на звёздочку в карточке матча — он появится здесь.' : 'Попробуй изменить дату, лигу или поисковый запрос.'}</p>
-          <button type="button" class="btn-secondary btn-arena" id="mcResetFilters">${isFav ? 'Показать все матчи' : 'Сбросить фильтры'}</button>`;
+          <h4>${isFav ? 'В избранном пока пусто' : emptyDay ? 'Предстоящих матчей на эту дату нет' : 'Ничего не найдено'}</h4>
+          <p>${isFav ? 'Нажми на звёздочку в карточке матча — он появится здесь.' : emptyDay ? 'Выбери другую дату в расписании.' : 'Попробуй изменить лигу или поисковый запрос.'}</p>
+          ${emptyDay ? '' : `<button type="button" class="btn-secondary btn-arena" id="mcResetFilters">${isFav ? 'Показать все матчи' : 'Сбросить фильтры'}</button>`}`;
       }
       return;
     }
@@ -744,7 +825,7 @@ export function createFeed() {
           method: 'POST',
           body: { legs, odds: ex.odds, fair: ex.fair, ev: ex.ev, probability: ex.probability, risk: ex.risk, source: 'feed', amount },
         });
-        if (amount) localStorage.setItem('sc_lastAmount', String(amount));
+        if (amount) personalStorage.setItem('sc_lastAmount', String(amount));
         logDecision({ type: 'express', legs, odds: ex.odds, probability: ex.probability, accepted: true, amount, source: 'feed' });
         finish(true, amount ? `В «Моих купонах» · ${amount.toLocaleString('ru-RU')} ₽` : 'В «Моих купонах»');
         toast('Экспресс добавлен в «Мои купоны»', 'ok', 3200);
@@ -762,7 +843,7 @@ export function createFeed() {
     });
   }
 
-  const lastAmount = () => localStorage.getItem('sc_lastAmount') || '500';
+  const lastAmount = () => personalStorage.getItem('sc_lastAmount') || '500';
 
   /* ── match modal ── */
 
@@ -996,6 +1077,7 @@ export function createFeed() {
 
   function setFilter(f) {
     state.filter = f;
+    scrollBox?.scrollTo({ top: 0 });
     $('#feedFilters')?.querySelectorAll('.feed-filter').forEach((x) => x.classList.toggle('active', x.dataset.f === f));
     renderExpress();
     renderMatches();
@@ -1025,6 +1107,8 @@ export function createFeed() {
   /* ── lifecycle ── */
 
   function open(opts = {}) {
+    cancelMatchLink();
+    requestedMatch = opts.match || null;
     view.hidden = false;
     document.body.classList.add('feed-open');
     document.body.classList.remove('events-open', 'coupons-open', 'stats-open', 'side-open');
@@ -1036,20 +1120,25 @@ export function createFeed() {
       state.filter = 'all';
       $('#feedFilters')?.querySelectorAll('.feed-filter').forEach((x) => x.classList.toggle('active', x.dataset.f === 'all'));
     }
-    if (opts.date && opts.date !== state.date) {
-      state.date = opts.date;
-      state.data = null;
+    if (opts.date && opts.date !== state.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) && Number.isFinite(parseMsk(opts.date).getTime())) {
+      chooseDate(opts.date);
     }
     if (!state.data || Date.now() - Date.parse(state.data.generatedAt) > 60000) load();
     else {
       renderAll();
-      refreshLive();
+      if (!showRequestedMatch()) void refreshLive();
     }
     if (opts.favorites && state.data) renderMatches();
     scrollBox?.scrollTo({ top: 0 });
   }
 
   function close() {
+    cancelMatchLink();
+    requests.cancel();
+    state.loading = false;
+    const refresh = $('#feedRefresh');
+    if (refresh) refresh.disabled = false;
+    renderRefresh('');
     closeMatchModal();
     center.close();
     document.body.classList.remove('feed-open');
@@ -1060,14 +1149,21 @@ export function createFeed() {
 
   /* ── event delegation ── */
 
+  function chooseDate(date) {
+    state.date = date;
+    state.data = null;
+    state.fetchedAt = null;
+    state.league = 'all';
+    state.error = null;
+    renderDates();
+  }
+
   $('#feedDates')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-date]');
     if (!b || b.dataset.date === state.date) return;
-    state.date = b.dataset.date;
-    state.data = null;
-    state.league = 'all';
-    state.error = null;
-    load();
+    cancelMatchLink();
+    chooseDate(b.dataset.date);
+    void load();
   });
 
   $('#mcTopMatch')?.addEventListener('click', (e) => {
@@ -1151,6 +1247,7 @@ export function createFeed() {
 
   $('#mcSearch')?.addEventListener('input', (e) => {
     state.query = e.target.value;
+    scrollBox?.scrollTo({ top: 0 });
     renderExpress();
     renderMatches();
   });
@@ -1171,8 +1268,7 @@ export function createFeed() {
 
   $('#feedRefresh')?.addEventListener('click', () => {
     if (state.loading) return;
-    state.data = null;
-    load(true);
+    void load(true);
   });
 
   $('#mcEmpty')?.addEventListener('click', (e) => {

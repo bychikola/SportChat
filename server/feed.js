@@ -21,6 +21,7 @@ const FEED_TTL = 60_000;
 const PREVIEW_TTL = 10 * 60_000;
 const CANDIDATES = 26; // сколько матчей углубляем формой (лимит нагрузки на API)
 
+const feedInFlight = new Map();
 const feedCache = new Map();    // date -> { at, payload }
 const previewCache = new Map(); // gameId -> { at, data }
 
@@ -188,6 +189,7 @@ async function buildFeed(date, apiKey) {
     const r = round1x2(cal.p1, cal.px, cal.p2);
 
     const start = new Date(g.date);
+    if (!Number.isFinite(start.getTime())) continue;
     const time = start.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });
     const dayLabel = start.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'Europe/Moscow' });
 
@@ -239,6 +241,8 @@ async function buildFeed(date, apiKey) {
     const match = {
       id: g.id,
       time,
+      startsAt: start.toISOString(),
+      formGames: { home: Number(stats.home.gamesCount) || 0, away: Number(stats.away.gamesCount) || 0 },
       day: dayLabel,
       home: homeName,
       away: awayName,
@@ -258,7 +262,7 @@ async function buildFeed(date, apiKey) {
       bestValue: bestValue ? {
         market: bestValue.market, name: bestValue.name,
         p: Math.round(bestValue.p * 100), odds: bestValue.odds,
-        fair: +bestValue.fair.toFixed(2), value: Math.round(bestValue.value * 100),
+        fair: +bestValue.fair.toFixed(2), value: Math.round(bestValue.value * 100), confidence: modelConfidence(cal, bestValue),
       } : null,
       note,
       insights,
@@ -314,23 +318,27 @@ async function buildFeed(date, apiKey) {
 
 const validDate = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? s : null);
 
-router.get('/', async (req, res) => {
+export async function getFeed(date, { refresh = false, demo = true } = {}) {
   const apiKey = loadApiKey();
-  const date = validDate(req.query.date) || new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
-  // Без ключа SStats отдаём демо-ленту в том же формате — интерфейс остаётся живым.
-  if (!apiKey) return res.json(demoFeed(date));
-  const refresh = req.query.refresh === '1';
+  if (!apiKey) return demo ? demoFeed(date) : null;
   const hit = feedCache.get(date);
   if (!refresh && hit && Date.now() - hit.at < FEED_TTL &&
-      (!hit.payload.express || hit.payload.express.expiresAt > Date.now())) return res.json(hit.payload);
-  try {
-    const payload = await buildFeed(date, apiKey);
+      (!hit.payload.express || hit.payload.express.expiresAt > Date.now())) return hit.payload;
+  if (feedInFlight.has(date)) return feedInFlight.get(date);
+  const started = buildFeed(date, apiKey).then(payload => {
     feedCache.set(date, { at: Date.now(), payload });
     if (feedCache.size > 20) feedCache.delete(feedCache.keys().next().value);
-    res.json(payload);
+    return payload;
+  }).finally(() => feedInFlight.delete(date));
+  feedInFlight.set(date, started);
+  return started;
+}
+router.get('/', async (req, res) => {
+  const date = validDate(req.query.date) || new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
+  try {
+    res.json(await getFeed(date, { refresh: req.query.refresh === '1' }));
   } catch (e) {
     res.status(502).json({ error: scrub(e.message) });
   }
 });
-
 export default router;

@@ -1,0 +1,48 @@
+#notificationsBtn { position: relative; }
+.alert-badge { position: absolute; inset: 1px 0 auto auto; min-width: 16px; height: 16px; padding: 1px 3px; border-radius: 12px; background: var(--lime); color: var(--lime-ink); font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 14px; text-align: center; pointer-events: none; }
+.alert-dialog, .alert-content { display: grid; gap: 16px; }
+.alert-section { min-width: 0; overflow-wrap: anywhere; display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line-strong); border-radius: 12px; }
+.alert-section h3 { margin: 0; font-size: .96rem; }
+.alert-head, .alert-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.alert-head { justify-content: space-between; }
+.alert-dialog .alert-empty, .alert-dialog .alert-note, .alert-tg > p, .alert-option small { margin: 0; color: var(--muted, #a5afbe); font-size: .8rem; line-height: 1.5; }
+.alert-list { margin: 0; padding: 0; display: grid; gap: 8px; list-style: none; max-height: 250px; overflow: auto; overscroll-behavior: contain; }
+.alert-note:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.alert-dialog button[aria-disabled="true"] { opacity: .7; cursor: wait; }
+.alert-entry { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 5px; font-size: .84rem; overflow-wrap: anywhere; }
+.alert-entry.alert-new { border-color: var(--lime-line); background: var(--lime-soft); }
+.alert-entry button, .alert-settings > button { justify-self: start; }
+.alert-kind { color: var(--lime); font-size: .75rem; font-weight: 700; }
+.alert-option { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.alert-option input { width: 18px; height: 18px; flex: none; accent-color: var(--lime); }
+.alert-option b, .alert-option small { display: block; }
+.alert-tg { display: grid; gap: 8px; justify-items: start; }
+[data-alert-message] { margin: 0; font-size: .85rem; }
+[data-alert-message]:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.alert-error { color: #ff9a9a; }
+@media (max-width: 460px) {
+  .alert-section { padding: 10px; }
+  .alert-dialog button, .alert-dialog a { min-height: 40px; }
+}
+
+#pilotBtn[hidden] { display: none; }
+.pilot-panel { display: grid; gap: .85rem; }
+.pilot-controls, .pilot-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.pilot-panel label { display: grid; gap: .35rem; font-size: .85rem; }
+.pilot-panel select { min-height: 42px; padding: 5px 9px; background: var(--pitch-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+.pilot-card { display: grid; min-width: 0; gap: .45rem; overflow-wrap: anywhere; border: 1px solid var(--line); padding: .8rem; border-radius: 8px; margin: .5rem 0; }
+.pilot-card small, .pilot-note { color: var(--muted, #a5afbe); font-size: .8rem; margin: 0; }
+
+.pilot-admin { border-top: 1px solid var(--line); padding-top: .75rem; }
+.pilot-admin summary { cursor: pointer; }
+.pilot-admin form { display: grid; gap: .55rem; margin-top: .7rem; }
+.pilot-admin :is(input:not([type="checkbox"]), textarea) { box-sizing: border-box; min-width: 0; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--pitch-2); color: var(--text); }
+
+.invite-panel, .invite-new, .invite-list { display: grid; gap: .75rem; min-width: 0; }
+.invite-new[hidden] { display: none; }
+.invite-create { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.invite-create label, .invite-new label { display: grid; gap: .3rem; min-width: 0; }
+.invite-panel :is(input, select) { box-sizing: border-box; max-width: 100%; padding: 8px; min-height: 40px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--pitch-2); }
+.invite-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.invite-row small { display: block; color: var(--muted, #a5afbe); }
+.invite-status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

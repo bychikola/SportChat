@@ -1,16 +1,19 @@
 /* Трекинг сигналов: прогнозы из полных разборов + честная статистика точности.
  * Хранилище data/signals.json (вне git). Исход сигнала вычисляется автоматически
- * по завершённому матчу (Games/{id}) при запросе списка. */
+ * по завершённому матчу (Games/{id}) фоновым циклом. */
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { requireUser } from './access.js';
+import { DATA_DIR } from './store.js';
 import { loadApiKey } from './sstats.js';
 import { fetchLiveMap, presumedFor, liveStage } from './live.js';
+import { settlementFor } from './settlement.js';
 
 const router = express.Router();
-const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'signals.json');
+const FILE = path.join(DATA_DIR, 'signals.json');
+router.use(requireUser, (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 const SSTATS_BASE = 'https://api.sstats.net';
 
 const KEY_RE = /^(1|x|2|tb\d+([.,]\d+)?|tm\d+([.,]\d+)?|btts_yes|btts_no)$/i;
@@ -24,7 +27,8 @@ function readAll() {
 }
 function writeAll(d) {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(d, null, 2));
+  fs.writeFileSync(FILE + '.tmp', JSON.stringify(d, null, 2), { mode: 0o600 });
+  fs.renameSync(FILE + '.tmp', FILE);
 }
 
 function parseTs(v) {
@@ -33,36 +37,13 @@ function parseTs(v) {
   return Number.isNaN(d.getTime()) ? null : d.getTime();
 }
 
-/** Исход ставки по финальному счёту. */
-export function outcomeFor(key, g) {
-  const h = Number(g.homeResult), a = Number(g.awayResult);
-  if (Number.isNaN(h) || Number.isNaN(a)) return null;
-  const k = String(key).toLowerCase().replace(',', '.');
-  const mTot = /^(tb|tm)(\d+(?:\.\d+)?)$/.exec(k);
-  if (k === '1') return h > a ? 'won' : 'lost';
-  if (k === '2') return a > h ? 'won' : 'lost';
-  if (k === 'x') return h === a ? 'won' : 'lost';
-  if (k === '1x') return h >= a ? 'won' : 'lost';
-  if (k === '12') return h !== a ? 'won' : 'lost';
-  if (k === 'x2') return a >= h ? 'won' : 'lost';
-  if (k === 'btts_yes') return (h > 0 && a > 0) ? 'won' : 'lost';
-  if (k === 'btts_no') return (h === 0 || a === 0) ? 'won' : 'lost';
-  if (mTot) {
-    // ключ tb25 означает линию 2.5: целое число без точки делится на 10
-    const line = mTot[2].includes('.') ? parseFloat(mTot[2]) : parseFloat(mTot[2]) / 10;
-    const total = h + a;
-    if (total === line) return 'void';
-    return (mTot[1] === 'tb') === (total > line) ? 'won' : 'lost';
-  }
-  return null;
-}
-
 /** Проверяем «ожидающие» сигналы по завершённым матчам (не больше 8 за раз). */
 async function autoCheck(list) {
   const apiKey = loadApiKey();
   if (!apiKey) return;
   const now = Date.now();
   let checked = 0;
+  const updated = new Map();
   for (const sig of list.signals) {
     if (sig.status !== 'pending' || checked >= 8) continue;
     const dueMs = sig.matchTs ?? (parseTs(sig.createdAt) ?? 0) + 3 * 3600_000;
@@ -73,41 +54,46 @@ async function autoCheck(list) {
       if (!r.ok) continue;
       const j = await r.json();
       const g = j.data?.game || j.data;
-      if (!g) continue;
-      if ([5, 14, 15].includes(Number(g.status))) { // отменён/перенесён
-        sig.status = 'void';
-        sig.result = { score: '—', checkedAt: new Date().toISOString() };
-        continue;
-      }
-      const out = outcomeFor(sig.key, g);
-      if (out) {
-        sig.status = out;
-        sig.result = { score: `${g.homeResult}:${g.awayResult}`, checkedAt: new Date().toISOString() };
-      }
-    } catch { /* сеть — проверим при следующем запросе */ }
+      const result = settlementFor(sig.key, g);
+      if (result) updated.set(sig.id, result);
+    } catch { /* сеть — проверим на следующем тике */ }
   }
-  if (checked) writeAll(list);
+  if (!updated.size) return;
+  const current = readAll();
+  for (const sig of current.signals) {
+    const row = updated.get(sig.id);
+    if (row && sig.status === 'pending') {
+      sig.status = row.status;
+      sig.result = { score:row.score, checkedAt:new Date(now).toISOString() };
+    }
+  }
+  writeAll(current);
 }
 
-router.get('/', async (req, res) => {
+let updating = false;
+let liveMap = new Map();
+setInterval(async () => {
+  if (updating) return;
   const list = readAll();
-  try { await autoCheck(list); } catch { /* некритично */ }
-  const s = list.signals;
-  // live-слой (К1): счёт/минута для pending-сигналов по идущим матчам
+  if (!list.signals.some(sig => sig.status === 'pending' && sig.userId)) return;
+  const apiKey = loadApiKey();
+  if (!apiKey) return;
+  updating = true;
   try {
-    const apiKey = loadApiKey();
-    if (apiKey) {
-      const liveMap = await fetchLiveMap(apiKey);
-      for (const x of s) {
-        if (x.status !== 'pending') { x.live = null; continue; }
-        const g = liveMap.get(String(x.gameId));
-        x.live = g ? { ...liveStage(g), presumed: presumedFor(x.key, g) } : null;
-      }
-    }
-  } catch { /* без live-слоя ответ всё равно валиден */ }
+    try { liveMap = await fetchLiveMap(apiKey); } catch { /* preserve last data */ }
+    await autoCheck(list);
+  } catch { console.error('[signals] update failed'); }
+  finally { updating = false; }
+}, 45_000).unref();
+
+router.get('/', (req, res) => {
+  const s = readAll().signals.filter(x => x.userId === req.user.id).map(({ userId, ...x }) => {
+    const game = x.status === 'pending' ? liveMap.get(String(x.gameId)) : null;
+    return { ...x, live: game ? { ...liveStage(game), presumed: presumedFor(x.key, game) } : null };
+  });
   const settled = s.filter((x) => x.status === 'won' || x.status === 'lost');
   const won = settled.filter((x) => x.status === 'won').length;
-  const byMarket = {};
+  const byMarket = Object.create(null);
   for (const x of settled) {
     const m = x.market || 'прочее';
     byMarket[m] = byMarket[m] || { settled: 0, won: 0 };
@@ -141,7 +127,7 @@ router.post('/', (req, res) => {
   if (!pick) return res.status(400).json({ error: 'Нужна формулировка ставки (pick)' });
   const odds = Number(String(b.odds ?? '').replace(',', '.'));
   const list = readAll();
-  if (list.signals.some((x) => String(x.gameId) === gameId && x.key === key)) {
+  if (list.signals.some((x) => String(x.gameId) === gameId && x.key === key && x.userId === req.user.id)) {
     return res.status(409).json({ error: 'Сигнал по этому матчу и рынку уже сохранён' });
   }
   const dateStr = String(b.date || '').slice(0, 40);
@@ -156,7 +142,7 @@ router.post('/', (req, res) => {
     confidence: String(b.confidence || '').slice(0, 40),
     date: dateStr,
     matchTs: parseTs(dateStr),
-    userId: String(b.userId || '').slice(0, 60) || null,
+    userId: req.user.id,
     amount: Number(String(b.amount ?? '').replace(',', '.')) || null,
     status: 'pending',
     createdAt: new Date().toISOString(),
@@ -169,7 +155,7 @@ router.post('/', (req, res) => {
 router.delete('/:id', (req, res) => {
   const list = readAll();
   const before = list.signals.length;
-  list.signals = list.signals.filter((x) => x.id !== req.params.id);
+  list.signals = list.signals.filter(x => x.id !== req.params.id || x.userId !== req.user.id);
   if (list.signals.length === before) return res.status(404).json({ error: 'Сигнал не найден' });
   writeAll(list);
   res.json({ ok: true });

@@ -13,6 +13,7 @@ workspace/.claude/settings.local.json
 # окружение
 .env
 .env.*
+!.env.example
 
 # служебное
 .claude/

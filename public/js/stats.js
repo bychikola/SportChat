@@ -1,6 +1,7 @@
 /* Статистика (PLAN-REDESIGN Фаза 6): показатели трекера сигналов + журнал
  * решений пользователя. Графики — чистый SVG, без библиотек. */
 import { $, esc } from './util.js';
+import { personalStorage } from './account-storage.js';
 import { api } from './api.js';
 
 const mskDay = (iso) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
@@ -117,9 +118,15 @@ export function createStats() {
       const sigs = await api('/signals');
       stats = sigs.stats;
       signalsList = sigs.signals || [];
-    } catch { /* без трекера */ }
+    } catch (e) {
+      if (e.status === 401) {
+        body.innerHTML = '<div class="empty-note cp-guest"><p>Войди, чтобы увидеть свою статистику.</p><button type="button" class="btn-primary">Войти</button></div>';
+        body.querySelector('button').addEventListener('click', () => document.querySelector('#profileBtn')?.click());
+        return;
+      }
+    }
     try { predictions = (await api('/predictions')).predictions; } catch { /* без моих прогнозов */ }
-    try { decisions = JSON.parse(localStorage.getItem('sc_signalDecisions') || '[]'); } catch { /* приватный режим */ }
+    try { decisions = JSON.parse(personalStorage.getItem('sc_signalDecisions') || '[]'); } catch { /* приватный режим */ }
     if (!stats) {
       body.innerHTML = '<div class="empty-note">Трекер сигналов недоступен.</div>';
       return;

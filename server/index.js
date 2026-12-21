@@ -6,7 +6,11 @@ import { WebSocketServer } from 'ws';
 import { ROOT, ensureWorkspace } from './store.js';
 import { ChatConnection } from './agent.js';
 import { couponBus } from './live.js';
+import { authUser } from './auth.js';
+import { makeRunLimiter, sameOrigin, sameOriginWrites } from './access.js';
 import apiRouter from './routes.js';
+import { startReadiness } from './health.js';
+import { startNotifications } from './notifications.js';
 
 // api.sstats.net отдаёт IPv6 (AAAA), но IPv6-маршрутизация у пользователей часто
 // сломана → Node лезет по v6 и падает «fetch failed». v4 работает всегда.
@@ -20,6 +24,7 @@ ensureWorkspace();
 
 const app = express();
 app.disable('x-powered-by');
+app.use(sameOriginWrites);
 app.use(express.json({ limit: '2mb' }));
 
 // лог каждого HTTP-запроса — чтобы docker logs показывал активность;
@@ -40,6 +45,13 @@ app.use(express.static(path.join(ROOT, 'public'), {
   maxAge: 0,
   setHeaders: (res) => res.set('Cache-Control', 'no-cache, no-store, must-revalidate'),
 }));
+const readiness = startReadiness();
+app.get('/api/healthz', (_req, res) => res.set('Cache-Control', 'no-store').json({ ok: true }));
+app.get('/api/readyz', (_req, res) => {
+  const state = readiness.status();
+  res.set('Cache-Control', 'no-store').status(state.ready ? 200 : 503).json(state);
+});
+app.use('/api', startNotifications());
 app.use('/api', apiRouter);
 
 app.get('*', (req, res, next) => {
@@ -48,40 +60,74 @@ app.get('*', (req, res, next) => {
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 24 * 1024 });
+const reserve = makeRunLimiter();
+const socketsByUser = new Map();
 
-// К4: live-обновления купонов — пуш всем открытым WS при изменении статусов/счётов
-couponBus.on('update', (payload) => {
-  const msg = JSON.stringify({ t: 'bet_update', predictions: payload.predictions });
-  for (const client of wss.clients) {
-    if (client.readyState === 1) client.send(msg);
+server.on('upgrade', async (req, socket, head) => {
+  const ignoreError = () => {};
+  socket.on('error', ignoreError);
+  const deadline = setTimeout(() => socket.destroy(), 5000);
+  const reject = status => { if (!socket.destroyed) socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); };
+  try {
+    if (req.url !== '/ws' || !sameOrigin(req, true)) return reject('403 Forbidden');
+    const user = await authUser(req, { cookieOnly: true });
+    if (!user) return reject('401 Unauthorized');
+    if ((socketsByUser.get(user.id) || 0) >= 4 || wss.clients.size >= 200) return reject('429 Too Many Requests');
+    if (socket.destroyed) return;
+    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req, user));
+  } catch {
+    reject('503 Service Unavailable');
+  } finally {
+    clearTimeout(deadline);
   }
 });
 
-wss.on('connection', (ws) => {
-  console.log(`[ws] соединение открыто (всего: ${wss.clients.size})`);
-  const conn = new ChatConnection(ws);
-  ws.on('message', (raw) => {
-    let msg;
-    try {
-      msg = JSON.parse(String(raw));
-    } catch {
-      return;
+couponBus.on('update', ({ predictions }) => {
+  for (const client of wss.clients) {
+    if (client.readyState === 1) {
+      client.send(JSON.stringify({ t: 'bet_update', predictions: predictions.filter(p => p.userId === client.userId).map(({ userId, requestId, ...p }) => p) }));
     }
-    if (msg && typeof msg === 'object') conn.handleMessage(msg);
+  }
+});
+
+wss.on('connection', (ws, req, user) => {
+  ws.userId = user.id;
+  socketsByUser.set(user.id, (socketsByUser.get(user.id) || 0) + 1);
+  const conn = new ChatConnection(ws, { userId: user.id, reserve });
+  let checking = false;
+  ws.on('message', async raw => {
+    let msg;
+    try { msg = JSON.parse(String(raw)); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t !== 'chat') return conn.handleMessage(msg);
+    if (conn.busy || checking) return conn.send({ t: 'busy' });
+    checking = true;
+    try {
+      const current = await authUser(req, { cookieOnly: true });
+      if (ws.readyState !== 1) return;
+      if (current?.id !== user.id) return ws.close(1008, 'Session expired');
+      conn.handleMessage(msg);
+    } catch {
+      conn.fail('Вход временно недоступен.');
+    } finally {
+      checking = false;
+    }
   });
   ws.on('close', () => {
-    console.log(`[ws] соединение закрыто (осталось: ${wss.clients.size - 1})`);
+    const n = socketsByUser.get(user.id) || 1;
+    if (n <= 1) socketsByUser.delete(user.id);
+    else socketsByUser.set(user.id, n - 1);
     conn.close();
   });
-  ws.on('error', (e) => console.error('[ws] ошибка:', e.message));
+  ws.on('error', () => ws.terminate());
 });
 
 server.listen(PORT, HOST, () => {
   const shown = HOST === '0.0.0.0' ? '127.0.0.1' : HOST;
   console.log('');
   console.log('  ⚡ SportChat AI — аналитика спортивных событий');
-  console.log(`  ▸ Интерфейс:  http://${shown}:${PORT}`);
+  console.log(`  ▸ Интерфейс:  http://${shown}:${server.address().port}`);
   console.log(`  ▸ Workspace:  ${path.join(ROOT, 'workspace')}`);
   console.log('');
 });

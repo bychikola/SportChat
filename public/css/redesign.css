@@ -2355,3 +2355,53 @@ body.live-open .rail { display: none; }
   #expressCard .ea-metrics small { font-size: 10px; overflow-wrap: anywhere; }
   .ea-context { margin: 0 14px; }
 }
+
+
+/* Private admin assignments, inside the existing model popover. */
+.model-menu .mm-tier-form {
+  display: grid; gap: 8px; padding: 11px 9px;
+  border-top: 1px solid var(--line); margin-top: 4px;
+}
+.mm-tier-form strong { color: var(--lime); font-size: 13px; }
+.mm-tier-form label { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 7px; color: var(--text-2); font-size: 12px; }
+.mm-tier-form input, .mm-tier-form select {
+  min-width: 0; width: 100%; padding: 7px 8px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--bg); color: var(--text); font: inherit;
+}
+.mm-tier-form input:focus-visible, .mm-tier-form select:focus-visible { outline: 1px solid var(--lime); }
+.mm-tier-note { color: var(--text-2); line-height: 1.35; }
+.model-menu .mm-tier-save { border: 1px solid var(--line); justify-content: center; color: var(--lime); }
+
+/* Closed beta: result-first search, navigable status and compact mode control. */
+.mc-focus-results .mc-hero-grid,
+.mc-focus-results #feedHero,
+.mc-focus-results #feedLive,
+.mc-focus-results #mcEvents,
+.mc-focus-results #feedExpress { display: none; }
+.mc-refresh-note:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 9px 13px; margin-bottom: 12px; color: var(--text-2);
+  background: var(--panel, #15191e); border: 1px solid var(--line); border-radius: 9px;
+}
+.mc-refresh-note button { min-height: 36px; border: 0; background: none; color: var(--lime); }
+.model-cell #modelBtn:focus-visible, .mc-refresh-note button:focus-visible,
+#profileBtn:focus-visible, .mm-tier-form button:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
+.model-menu { overflow-y: auto; overscroll-behavior: contain; max-height: min(660px, calc(100dvh - 92px)); }
+.cp-guest button { min-height: 44px; margin-top: 8px; }
+.auth-hint:empty { display: none; }
+@media (max-width: 1279px) {
+  .tablo > .tablo-center { display: flex !important; flex: none; margin-left: auto; }
+  .tablo-center > *:not(.model-cell):not(.status-cell) { display: none !important; }
+  .tablo > .tablo-center > .model-cell { display: flex !important; max-width: 100%; }
+  .model-cell #modelBtn { min-height: 44px; padding: 6px 9px; white-space: nowrap; }
+  .model-cell > .tablo-cap { display: none; }
+}
+@media (max-width: 767px) {
+  .tablo > .tablo-center > .status-cell { display: none !important; }
+  .tablo-actions { margin-left: 0; }
+  .tablo .tablo-actions [data-open="mcp"], .tablo .tablo-actions [data-open="skills"] { display: none; }
+  .model-menu { top: 62px; bottom: auto; max-height: calc(100dvh - 145px); }
+  .model-menu button, .mm-tier-form select, .mm-tier-form input { min-height: 44px; }
+  .mm-tier-form label { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .mm-tier-form input, .mm-tier-form select { font-size: 16px; }
+}

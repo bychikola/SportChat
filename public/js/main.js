@@ -1,6 +1,7 @@
 /* SportChat · сборка приложения */
 
 import { $, $$, esc, icon, relTime, fmtCost, fmtInt, toast, openModal } from './util.js';
+import { personalStorage } from './account-storage.js';
 import { api, connectWs } from './api.js';
 import { createChat } from './chat.js';
 import { createRail } from './rail.js';
@@ -11,6 +12,10 @@ import { initChatStart } from './chatstart.js';
 import { createStats } from './stats.js';
 import { createCoupons } from './coupons.js';
 import { createProfile } from './profile.js';
+import { initNotifications } from './notifications.js';
+import { initPilot } from './pilot.js';
+import { createSessionHistory } from './session-history.js';
+import { createTranscriptReader, transcriptErrorText } from './session-transcript.js';
 
 /* ── состояние ── */
 // миграция: прежний дефолт «Спрашивать» → полный доступ (однократно;
@@ -23,7 +28,8 @@ const S = {
   ws: null,
   sessionId: null,
   busy: false,
-  model: localStorage.getItem('sc_model') || 'deepseek-v4-flash',
+  model: 'default',
+  tier: localStorage.getItem('sc_tier') || 'medium',
   // «Режим прав» убран из-под композера (живёт в настройках движка):
   // по умолчанию — всегда полный доступ
   permMode: localStorage.getItem('sc_permMode') || 'bypassPermissions',
@@ -104,13 +110,18 @@ const wsApi = connectWs({
       rail.cliLog(`[client] ошибка обработки ${msg.t}: ${e.message}`, 'err');
     }
   },
-  onState(connected) {
+  onState(connected, _first, reason) {
     const el = $('#sbConn');
     el.innerHTML = connected
       ? '<span class="sb-led sb-led-ok"></span> подключено'
-      : '<span class="sb-led sb-led-off"></span> соединение потеряно';
+      : reason === 'login'
+        ? '<span class="sb-led sb-led-off"></span> войди для чата'
+        : '<span class="sb-led sb-led-off"></span> чат не подключён';
     if (!connected && S.busy) {
       chat?.stopTurnTimer?.();
+      S.busy = false;
+      $('#sendBtn').disabled = false;
+      $('#stopBtn').hidden = true;
       setStatus('ready');
     }
   },
@@ -128,9 +139,6 @@ chat = createChat({
 });
 
 chat.bindSessionStarted((init) => {
-  // реальная модель от CLI — только когда работаем от конфига workspace
-  const act = S.providersData?.active;
-  if (!act || act.provider === 'config') $('#modelBtn').textContent = shortModel(init.model);
   updateEngineInfo();
   loadSessions();
 });
@@ -140,13 +148,43 @@ const feed = createFeed();
 const stats = createStats();
 const coupons = createCoupons();
 const profile = createProfile();
+S.openProfile = () => profile.open();
+function openNotificationMatch(href) {
+  const { pathname, searchParams, origin } = new URL(href, location.origin);
+  const match = searchParams.get('match');
+  const date = searchParams.get('date');
+  if (origin === location.origin && pathname === '/' && /^\d{1,15}$/.test(match || '') && /^\d{4}-\d{2}-\d{2}$/.test(date || '')) {
+    showView('feed', () => feed.open({ date, match }), { force:true });
+  }
+}
+initNotifications({ profile, openMatch: openNotificationMatch });
+initPilot({ profile, openMatch:openNotificationMatch, askMatch(match, date) {
+  const input = $('#input');
+  if (!input || input.value.trim()) return;
+  input.value = `Что важно в матче ${match.home} — ${match.away} (${date}, gameId ${match.id})? Проверь, опубликованы ли стартовые составы. Объясни, какие подтверждённые изменения могут повлиять на игру, дай ссылки на источники. Если составы не подтверждены, скажи об этом прямо.`;
+  input.dispatchEvent(new Event('input'));
+  document.dispatchEvent(new Event('sc:go-chat'));
+  input.focus();
+} });
+if (new URLSearchParams(location.search).has('match')) setTimeout(() => openNotificationMatch(location.href), 0);
+
+profile.ready.then(() => {
+  document.dispatchEvent(new Event('sc:badges-refresh'));
+  const admin = profile.getUser()?.admin;
+  for (const el of document.querySelectorAll('[data-open="settings"], [data-open="mcp"], [data-open="skills"], [data-tab="plugins"], [data-tab="mcp"], [data-tab="skills"]')) {
+    if (!admin) el.style.display = 'none';
+  }
+});
+for (const el of document.querySelectorAll('[data-open="cli"], [data-tab="cli"], #addMarketplaceBtn')) el.style.display = 'none';
 
 /* ══════════ Сайдбар: разделы (концепт-редизайн) + бейджи ══════════ */
 // вьюхи взаимоисключающие; повторный клик по активному разделу → назад в чат
 const VIEW_CLASSES = ['feed-open', 'events-open', 'coupons-open', 'stats-open'];
 let lastViewKey = 'chat';
+let navigationRevision = 0;
 
 function closeAllViews() {
+  navigationRevision++;
   feed.close(); eventsView.close(); stats.close(); coupons.close();
 }
 
@@ -168,9 +206,9 @@ function syncNav() {
   }
 }
 
-function showView(key, open) {
+function showView(key, open, { force = false } = {}) {
   // повторный клик по уже открытому разделу — сворачиваем в чат
-  if (lastViewKey === key && document.body.classList.contains(VIEW_CLASS_OF[key])) {
+  if (!force && lastViewKey === key && document.body.classList.contains(VIEW_CLASS_OF[key])) {
     closeAllViews();
     lastViewKey = 'chat';
     syncNav();
@@ -213,9 +251,9 @@ function refreshSideBadges() {
   if (navFav) {
     let fav = 0;
     try {
-      if (JSON.parse(localStorage.getItem('sc_favTeam') || 'null')) fav++;
-      if (JSON.parse(localStorage.getItem('sc_favLeague') || 'null')) fav++;
-      const arr = JSON.parse(localStorage.getItem('sc_favMatches') || '[]');
+      if (JSON.parse(personalStorage.getItem('sc_favTeam') || 'null')) fav++;
+      if (JSON.parse(personalStorage.getItem('sc_favLeague') || 'null')) fav++;
+      const arr = JSON.parse(personalStorage.getItem('sc_favMatches') || '[]');
       if (Array.isArray(arr)) fav += arr.length;
     } catch { /* битый JSON — не страшно */ }
     navFav.hidden = fav === 0;
@@ -338,14 +376,109 @@ function onSlash(text) {
 
 /* ══════════ табло: выбор источника и модели ══════════ */
 const MODELS = [
-  { v: 'deepseek-v4-flash', label: 'deepseek-v4-flash', hint: 'DeepSeek · основной' },
+  { v: 'deepseek-flash', label: 'deepseek-flash', hint: 'DeepSeek · быстрый' },
   { v: 'deepseek-v4-pro', label: 'deepseek-v4-pro', hint: 'глубокий анализ' },
-  { v: 'deepseek-v4-flash-vision-exp', label: 'deepseek-v4-flash-vision', hint: 'визуал' },
   { v: 'default', label: 'по умолчанию', hint: 'модель окружения' },
 ];
 const modelBtn = $('#modelBtn');
 const modelMenu = $('#modelMenu');
 let modelCache = new Map(); // providerKey -> [{id,name}]
+
+const TIER_LABELS = { light: 'Лёгкая', medium: 'Средняя', powerful: 'Мощная' };
+const TIER_HINTS = { light: 'Быстрые вопросы', medium: 'Обычный разбор', powerful: 'Сложный анализ' };
+const EFFORT_LABELS = { default: 'Как у модели', off: 'Выключены', low: 'Низкие', medium: 'Средние', high: 'Высокие', max: 'Максимальные' };
+if (!Object.hasOwn(TIER_LABELS, S.tier)) S.tier = 'medium';
+
+function openTierMenu() {
+  modelMenu.hidden = false;
+  modelMenu.innerHTML = `
+    <div class="mm-sec">Режим ответа</div>
+    ${Object.entries(TIER_LABELS).map(([id, label]) => `
+      <button type="button" class="${id === S.tier ? 'active' : ''}" data-tier="${id}" aria-pressed="${id === S.tier}">
+        <span>${label}</span><span class="mm-hint">${TIER_HINTS[id]}</span>
+      </button>`).join('')}
+    ${profile.getUser()?.admin ? '<div class="mm-sec">Администратор</div><button type="button" id="editModelTiers">Настроить три режима <span aria-hidden="true">→</span></button>' : ''}`;
+  modelMenu.querySelectorAll('[data-tier]').forEach(button => button.addEventListener('click', () => {
+    S.tier = button.dataset.tier;
+    localStorage.setItem('sc_tier', S.tier);
+    updateTabloModelLabel();
+    setModelMenuOpen(false);
+    modelBtn.focus();
+  }));
+  modelMenu.querySelector('#editModelTiers')?.addEventListener('click', openTierSettings);
+}
+
+async function openTierSettings() {
+  if (!profile.getUser()?.admin) return;
+  modelMenu.hidden = false;
+  modelMenu.innerHTML = '<div class="mm-loading">Загружаю настройки…</div>';
+  try {
+    const [data, config] = await Promise.all([api('/providers'), api('/config/model-tiers')]);
+    if (modelMenu.hidden) return;
+    const sourceOptions = [['config', { label: 'Окружение сервера' }], ...Object.entries(data.providers)];
+    modelMenu.innerHTML = `
+      <button type="button" id="backToTiers">← Режимы ответа</button>
+      <button type="button" id="editProviderKeys">Источники и ключи <span aria-hidden="true">→</span></button>
+      <div class="mm-sec">Назначения моделей</div>
+      <p class="mm-hintblock">Пользователи видят только названия режимов. Пока режим не настроен, используется общий источник.</p>
+      ${Object.entries(TIER_LABELS).map(([mode, label]) => {
+        const a = config.assignments[mode];
+        return `<form class="mm-tier-form" data-mode="${mode}">
+          <strong>${label}</strong>
+          <label>Источник<select name="provider">${sourceOptions.map(([key, p]) => `
+            <option value="${esc(key)}" ${(a?.provider || data.active?.provider || 'config') === key ? 'selected' : ''}>${esc(p.label)}${key !== 'config' && !p.hasKey ? ' · нет ключа' : ''}</option>`).join('')}</select></label>
+          <label>Модель<input name="model" type="text" list="models-${mode}" value="${esc(a?.model || '')}" placeholder="ID модели" required maxlength="200" autocomplete="off"></label>
+          <datalist id="models-${mode}"></datalist>
+          <label>Рассуждения<select name="effort">${config.efforts.map(id => `<option value="${esc(id)}" ${(a?.effort || 'default') === id ? 'selected' : ''}>${esc(EFFORT_LABELS[id] || id)}</option>`).join('')}</select></label>
+          <small class="mm-tier-note"></small>
+          <button type="submit" class="mm-tier-save">Сохранить</button>
+        </form>`;
+      }).join('')}`;
+    modelMenu.querySelector('#backToTiers').addEventListener('click', openTierMenu);
+    modelMenu.querySelector('#editProviderKeys').addEventListener('click', renderModelMenu);
+    for (const form of modelMenu.querySelectorAll('.mm-tier-form')) {
+      const provider = form.elements.provider;
+      const model = form.elements.model;
+      const suggestions = form.querySelector('datalist');
+      const note = form.querySelector('small');
+      const prov = () => data.providers[provider.value];
+      function refreshSuggestions() {
+        const p = prov();
+        const isDeepSeek = p?.type === 'deepseek' || (provider.value === 'config' && /^api\.deepseek\.com$/i.test(data.env?.baseHost || ''));
+        const models = (p?.models || []).map(m => typeof m === 'string' ? m : m.id).filter(Boolean);
+        if (isDeepSeek) models.push('deepseek-flash', 'deepseek-v4-pro');
+        if (provider.value === 'config' && data.env?.model) models.push(data.env.model);
+        suggestions.replaceChildren(...[...new Set(models)].map(id => {
+          const option = document.createElement('option');
+          option.value = id;
+          return option;
+        }));
+        note.textContent = isDeepSeek
+          ? 'DeepSeek: низкие, высокие, максимальные. «Средние» API округляет до высоких.'
+          : 'Провайдер и модель определяют, какие уровни поддерживаются.';
+      }
+      provider.addEventListener('change', () => { model.value = ''; refreshSuggestions(); });
+      refreshSuggestions();
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        const button = form.querySelector('[type=submit]');
+        button.disabled = true;
+        try {
+          await api('/config/model-tiers/' + form.dataset.mode, { method: 'PUT', body: {
+            provider: provider.value, model: model.value.trim(), effort: form.elements.effort.value,
+          } });
+          toast('Настройки режима сохранены', 'ok');
+        } catch (e) { toast(e.message, 'err'); }
+        finally { button.disabled = false; }
+      });
+    }
+  } catch (e) {
+    if (modelMenu.hidden) return;
+    modelMenu.innerHTML = `<button type="button" id="backToTiers">← Режимы ответа</button><div class="mm-loading">${esc(e.message)}</div>`;
+    modelMenu.querySelector('#backToTiers').addEventListener('click', openTierMenu);
+  }
+}
+
 
 async function renderModelMenu() {
   modelMenu.innerHTML = '<div class="mm-loading">Загружаю источники…</div>';
@@ -415,11 +548,13 @@ async function renderModelMenu() {
   }
 
   modelMenu.innerHTML = `
-    <div class="mm-sec">Источник</div>
+    <button type="button" id="backToTierSettings">← Настройки режимов</button>
+    <div class="mm-sec">Источник по умолчанию</div>
     ${provRows}
     <div class="mm-sec">Модель ${act.provider !== 'config' ? `· ${esc(data.providers[act.provider]?.label || act.provider)}` : ''}</div>
     ${modelsHtml}`;
 
+  modelMenu.querySelector('#backToTierSettings')?.addEventListener('click', openTierSettings);
   wireModelMenu(data);
   if (act.provider !== 'config' && (!data.providers[act.provider] || data.providers[act.provider].hasKey || data.providers[act.provider].type === 'openrouter')) {
     loadProviderModels(act.provider, act.model);
@@ -478,8 +613,7 @@ async function wireModelMenu(data) {
       try {
         await api('/providers-active', { method: 'PUT', body: { provider: p, model: '' } });
         S.activeProvider = p;
-        if (p === 'config') updateTabloModelLabel();
-        else modelBtn.textContent = `${p} · …`;
+        updateTabloModelLabel();
         renderModelMenu();
       } catch (err) { toast(err.message, 'err'); }
     });
@@ -531,77 +665,40 @@ async function selectModel(provider, model) {
       localStorage.setItem('sc_model', model);
     }
     const label = updateTabloModelLabel();
-    modelMenu.hidden = true;
-    toast(`Модель: ${label} — применится к следующему сообщению`, '', 2600);
+    setModelMenuOpen(false);
+    toast('Источник по умолчанию сохранён', 'ok', 2600);
   } catch (e) {
     toast(e.message, 'err');
   }
 }
 
-/** Подпись на табло: выбранная модель для конфига или «модель · источник». */
 function updateTabloModelLabel() {
-  const act = S.providersData?.active || { provider: 'config', model: '' };
-  let label;
-  if (act.provider && act.provider !== 'config') {
-    modelBtn.textContent = `${act.model || '…'} · ${S.providersData?.providers?.[act.provider]?.label || act.provider}`;
-    label = modelBtn.textContent;
-  } else {
-    label = MODELS.find((m) => m.v === S.model)?.label || S.model;
-    modelBtn.textContent = label;
-  }
+  const label = TIER_LABELS[S.tier] || TIER_LABELS.medium;
+  modelBtn.textContent = label;
   const sm = $('#sideModel');
   if (sm) sm.textContent = label;
   return label;
 }
+updateTabloModelLabel();
 
-function openCustomProviderModal() {
-  const body = document.createElement('div');
-  body.innerHTML = `
-    <div class="field">
-      <label>Описание источника в JSON</label>
-      <textarea id="cpJson" class="editor-tall" spellcheck="false" style="min-height:220px">{
-  "name": "my-gateway",
-  "baseURL": "https://api.example.com",
-  "apiKey": "",
-  "models": ["model-id-1", "model-id-2"]
-}</textarea>
-      <div class="hint">Anthropic-совместимый шлюз: <code>baseURL</code> — корень API (движок добавит /v1/messages).
-      Поля <code>models</code> необязательно — если пусто, сервер попробует <code>GET baseURL/v1/models</code>.
-      Примеры baseURL: OpenRouter <code>https://openrouter.ai/api</code>, DeepSeek <code>https://api.deepseek.com/anthropic</code>.</div>
-    </div>
-    <div class="form-error" id="cpErr"></div>`;
-  const cancel = mkBtn2('Отмена', 'btn-secondary', () => modal.close());
-  const ok = mkBtn2('Добавить', 'btn-primary notch-sm', async () => {
-    const err = body.querySelector('#cpErr');
-    err.classList.remove('show');
-    try {
-      await api('/providers-custom', { method: 'POST', body: { json: body.querySelector('#cpJson').value } });
-      modal.close();
-      toast('Источник добавлен', 'ok');
-      renderModelMenu();
-    } catch (e) {
-      err.textContent = e.message;
-      err.classList.add('show');
-    }
-  });
-  const modal = openModal({ title: 'Свой источник моделей', body, foot: [cancel, ok] });
+function setModelMenuOpen(show) {
+  modelMenu.hidden = !show;
+  modelBtn.setAttribute('aria-expanded', String(show));
 }
-
-function mkBtn2(label, cls, onClick) {
-  const b = document.createElement('button');
-  b.className = cls;
-  b.textContent = label;
-  b.addEventListener('click', onClick);
-  return b;
-}
-
 modelBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  if (modelMenu.hidden) renderModelMenu();
-  else modelMenu.hidden = true;
+  if (modelMenu.hidden) { openTierMenu(); setModelMenuOpen(true); }
+  else setModelMenuOpen(false);
 });
 document.addEventListener('click', (e) => {
-  if (!modelMenu.hidden && !modelMenu.contains(e.target)) modelMenu.hidden = true;
+  // Menu handlers can replace the clicked button before the event reaches document.
+  if (!modelMenu.hidden && !e.composedPath().includes(modelMenu)) setModelMenuOpen(false);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !modelMenu.hidden) {
+    setModelMenuOpen(false);
+    modelBtn.focus();
+  }
 });
 
 /* ══════════ композер и режимы ══════════ */
@@ -616,32 +713,46 @@ $('#stopBtn').addEventListener('click', () => {
 initChatStart(teamBadge);
 
 /* ══════════ история сессий ══════════ */
-async function loadSessions() {
-  try {
-    const sessions = await api('/sessions');
-    const list = $('#sessionList');
-    if (!sessions.length) {
-      list.innerHTML = '<div class="empty-note">Пока пусто. Начни первый разбор.</div>';
-      return;
+const loadSessions = createSessionHistory({
+  request: signal => api('/sessions', { signal }),
+  replace: rows => $('#sessionList').replaceChildren(...rows.map(renderSession)),
+  status(kind, hasRows) {
+    const refresh = $('#refreshSessions');
+    const note = $('#sessionStatus');
+    const previous = note.dataset.kind;
+    if (kind === 'loading' && hasRows && previous === 'ready') {
+      note.textContent = '';
+    } else {
+      note.textContent = {
+        loading: hasRows ? 'Обновляю историю…' : 'Загружаю историю…',
+        ready: '',
+        empty: 'Пока пусто. Начни первый разбор.',
+        'signed-out': 'Войди, чтобы увидеть свои разборы.',
+        timeout: hasRows ? 'История не обновилась вовремя. Показаны последние загруженные разборы.' :
+          'История не загрузилась вовремя. Нажми «Обновить историю».',
+        error: hasRows ? 'Не удалось обновить. Показаны последние загруженные разборы.' :
+          'История временно недоступна. Нажми «Обновить историю».',
+      }[kind];
     }
-    list.replaceChildren(...sessions.map(renderSession));
-  } catch { /* сервер мог перезапуститься */ }
-}
+    note.dataset.kind = kind;
+    refresh.classList.toggle('is-loading', kind === 'loading');
+    $('#sessionList').setAttribute('aria-busy', String(kind === 'loading'));
+  },
+});
 
 function renderSession(sess) {
   const el = document.createElement('div');
   el.className = `sess-item ${sess.id === S.sessionId ? 'active' : ''}`;
   el.innerHTML = `
-    <div class="sess-title">${esc(sess.title)}</div>
-    <div class="sess-meta">
-      <span>${relTime(sess.updatedAt)}</span>
-      ${sess.model ? `<span>${esc(sess.model)}</span>` : ''}
-    </div>
-    <button class="sess-del" title="Удалить из истории">${icon('trash')}</button>`;
-  el.addEventListener('click', async (e) => {
-    if (e.target.closest('.sess-del')) return;
-    await openSession(sess);
-  });
+    <button type="button" class="sess-open">
+      <span class="sess-title">${esc(sess.title)}</span>
+      <span class="sess-meta">
+        <span>${relTime(sess.updatedAt)}</span>
+        ${Object.hasOwn(TIER_LABELS, sess.tier) ? `<span>${TIER_LABELS[sess.tier]}</span>` : ''}
+      </span>
+    </button>
+    <button type="button" class="sess-del" title="Удалить из истории" aria-label="Удалить из истории">${icon('trash')}</button>`;
+  el.querySelector('.sess-open').addEventListener('click', () => { void openSession(sess); });
   el.querySelector('.sess-del').addEventListener('click', async () => {
     if (!confirm(`Удалить «${sess.title}» из истории?`)) return;
     try {
@@ -655,18 +766,18 @@ function renderSession(sess) {
   return el;
 }
 
-async function openSession(sess) {
-  if (S.busy) {
-    toast('Дождись окончания текущего ответа', 'warn');
-    return;
-  }
-  try {
-    const tr = await api(`/sessions/${sess.id}/transcript`);
+const transcriptReader = createTranscriptReader({
+  request: (id, signal) => api(`/sessions/${encodeURIComponent(id)}/transcript`, { signal }),
+  apply(sess, items) {
+    closeAllViews();
+    lastViewKey = 'chat';
+    syncNav();
     S.sessionId = sess.id;
+    if (Object.hasOwn(TIER_LABELS, sess.tier)) { S.tier = sess.tier; updateTabloModelLabel(); }
     chat.clear();
     chat.hideEmpty();
-    chat.addDivider(`ИСТОРИЯ ЗАГРУЖЕНА · ${tr.items.length} РЕПЛИК`);
-    for (const item of tr.items) {
+    chat.addDivider(`ИСТОРИЯ ЗАГРУЖЕНА · ${items.length} РЕПЛИК`);
+    for (const item of items) {
       if (item.role === 'user') chat.addUserBubble(item.text);
       else chat.addAiReplay(item.text, item.tools || []);
     }
@@ -675,17 +786,30 @@ async function openSession(sess) {
     document.body.classList.remove('side-open');
     loadSessions();
     chat.scrollDown(true);
-    toast(`Разбор «${sess.title.slice(0, 40)}» продолжается — контекст у агента`, 'ok');
-  } catch (e) {
-    toast(e.message, 'err');
+    toast(`Разбор «${sess.title.slice(0, 40)}» открыт`, 'ok');
+  },
+  onError(error) {
+    toast(transcriptErrorText(error), 'err', 6500);
+    if ([401, 403, 404].includes(error?.status)) loadSessions();
+  },
+});
+
+function openSession(sess) {
+  if (S.busy) {
+    toast('Дождись окончания текущего ответа', 'warn');
+    return;
   }
+  const revision = navigationRevision;
+  const previousSession = S.sessionId;
+  return transcriptReader.open(sess, () => !S.busy && navigationRevision === revision && S.sessionId === previousSession);
 }
 
 $('#refreshSessions').addEventListener('click', loadSessions);
 
 /* ══════════ новый разбор ══════════ */
 function newChat() {
-  if (S.busy) wsApi.send({ t: 'stop' });
+  if (S.busy) { toast('Сначала дождись ответа или нажми «Стоп».', 'warn'); return; }
+  transcriptReader.cancel();
   closeAllViews();
   lastViewKey = 'chat';
   syncNav();
@@ -746,21 +870,18 @@ syncLiveLink();
     S.meta = await api('/meta');
   } catch { /* ignore */ }
 
-  await Promise.all([rail.loadMcp(), rail.loadSkills(), rail.loadPlugins()]);
+  await profile.ready;
+  $('#sbAddress').textContent = location.host;
+  if (profile.getUser()?.admin) await Promise.all([rail.loadMcp(), rail.loadSkills(), rail.loadPlugins()]);
   loadSessions();
 
   // активный источник моделей с сервера
-  try {
+  if (profile.getUser()?.admin) try {
     S.providersData = await api('/providers');
     if (S.providersData.active?.provider && S.providersData.active.provider !== 'config') {
       S.activeProvider = S.providersData.active.provider;
     }
   } catch { /* меню подтянет при открытии */ }
-  // миграция: устаревшие выборы (sonnet/ox-alpha/…) больше не существуют
-  if (S.model !== 'default' && !MODELS.some((m) => m.v === S.model)) {
-    S.model = 'deepseek-v4-flash';
-    localStorage.setItem('sc_model', S.model);
-  }
   updateTabloModelLabel();
   updateTablo();
   updateEngineInfo();

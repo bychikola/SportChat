@@ -1,6 +1,7 @@
 /* Чат: сборка стрима, карточки инструментов, разрешения, история */
 
 import { $, esc, icon, toolIcon, toolSummary, fmtCost, fmtInt, timeStr, toast, rejectReasons } from './util.js';
+import { personalStorage } from './account-storage.js';
 import { api } from './api.js';
 import { lpBegin, lpToolStart, lpToolDetail, lpToolEnd, lpText, lpDone, lpConfidenceFromWord, setConf } from './livepanel.js';
 import { mdToHtml } from './md.js';
@@ -305,9 +306,9 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
 
   function logDecision(entry) {
     try {
-      const arr = JSON.parse(localStorage.getItem(DECIDE_LOG) || '[]');
+      const arr = JSON.parse(personalStorage.getItem(DECIDE_LOG) || '[]');
       arr.unshift({ ...entry, at: new Date().toISOString() });
-      localStorage.setItem(DECIDE_LOG, JSON.stringify(arr.slice(0, 200)));
+      personalStorage.setItem(DECIDE_LOG, JSON.stringify(arr.slice(0, 200)));
     } catch { /* приватный режим — журнал не критичен */ }
   }
 
@@ -315,7 +316,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
     const bar = document.createElement('div');
     bar.className = 'sig-actions';
     bar.innerHTML = `
-      ${allowAmount ? `<label class="cp-amount" title="Сумма ставки (необязательно)"><input type="number" inputmode="numeric" min="0" step="50" placeholder="${esc(localStorage.getItem('sc_lastAmount') || '500')}"> ₽</label>` : ''}
+      ${allowAmount ? `<label class="cp-amount" title="Сумма ставки (необязательно)"><input type="number" inputmode="numeric" min="0" step="50" placeholder="${esc(personalStorage.getItem('sc_lastAmount') || '500')}"> ₽</label>` : ''}
       <button class="btn-primary notch-sm sig-accept">${esc(acceptLabel)}</button>
       <button class="btn-secondary notch-sm sig-skip">${esc(skipLabel)}</button>
       <div class="sig-status"></div>`;
@@ -378,7 +379,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
       acceptLabel: 'Принимаю ставку',
       allowAmount: true,
       onAccept: async (amount) => {
-        if (amount) localStorage.setItem('sc_lastAmount', String(amount));
+        if (amount) personalStorage.setItem('sc_lastAmount', String(amount));
         await api('/signals', { method: 'POST', body: {
           gameId: fields.gameid,
           match: fields.матч || '',
@@ -462,7 +463,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
         acceptLabel: 'Принимаю экспресс',
         allowAmount: true,
         onAccept: async (amount) => {
-          if (amount) localStorage.setItem('sc_lastAmount', String(amount));
+          if (amount) personalStorage.setItem('sc_lastAmount', String(amount));
           logDecision({ type: 'express', legs, odds, probability: prob || null, accepted: true, amount });
           toast('Экспресс принят — запись в журнале решений', 'ok', 3600);
         },
@@ -509,7 +510,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
         acceptLabel: 'Принимаю ставку',
         allowAmount: true,
         onAccept: async (amount) => {
-          if (amount) localStorage.setItem('sc_lastAmount', String(amount));
+          if (amount) personalStorage.setItem('sc_lastAmount', String(amount));
           await api('/signals', { method: 'POST', body: {
             gameId: leg.gameId, match: leg.match, market: leg.market, key: leg.key,
             pick: leg.pick || leg.market, odds: leg.odds, confidence: d.confidence || '', amount,
@@ -543,7 +544,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
         acceptLabel: 'Принимаю экспресс',
         allowAmount: true,
         onAccept: async (amount) => {
-          if (amount) localStorage.setItem('sc_lastAmount', String(amount));
+          if (amount) personalStorage.setItem('sc_lastAmount', String(amount));
           await api('/predictions', { method: 'POST', body: {
             legs: legs.map((l) => ({ gameId: l.gameId, match: l.match, market: l.market, key: l.key, pick: l.pick, odds: l.odds })),
             odds: d.odds, fair: d.fair, ev: d.ev, probability: d.probability, risk: d.risk, source: 'chat', amount,
@@ -792,6 +793,11 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
       }
       // неизвестная команда — уходит агенту (CLI исполняет команды плагинов сам)
     }
+    if (!ws.connected) {
+      toast('Для чата нужно войти в профиль и дождаться подключения.', 'warn');
+      S.openProfile?.();
+      return;
+    }
     $('#input').value = '';
     autoGrow();
     addUserBubble(text);
@@ -806,10 +812,7 @@ export function createChat({ S, ws, rail, setStatus, updateTablo, onSlash, getCo
       t: 'chat',
       text,
       sessionId: S.sessionId,
-      model: S.model !== 'default' ? S.model : null,
-      permissionMode: S.permMode,
-      includeUserSettings: S.includeUser,
-      plugins: S.pluginSelection || [],
+      tier: S.tier,
     });
   }
 

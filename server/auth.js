@@ -1,6 +1,5 @@
 /* Аутентификация пользователей: почта или телефон + пароль (scrypt).
- * Токен сессии (30 дней) хранится на клиенте в localStorage и ходит
- * в заголовке Authorization: Bearer.
+ * Сессия браузера хранится в HttpOnly cookie. Для API также поддержан Bearer.
  *
  * Хранилище: Supabase Postgres (server/db.js), если заданы SUPABASE_URL и
  * SUPABASE_SERVICE_ROLE_KEY; иначе — локальные JSON-файлы (data/*.json).
@@ -19,13 +18,15 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { DATA_DIR } from './store.js';
+import { promisify } from 'node:util';
+import { betaSettings, inviteAllowed, makeAuthThrottle } from './beta-access.js';
 import { db, isConfigured } from './db.js';
+import { createInviteStore } from './beta-invites.js';
 
 const router = express.Router();
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const USERS_FILE = path.join(HERE, '..', 'data', 'users.json');
-const SESSIONS_FILE = path.join(HERE, '..', 'data', 'auth-sessions.json');
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'auth-sessions.json');
 const SESSION_TTL_MS = 30 * 24 * 3600_000;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -33,8 +34,8 @@ const PHONE_RE = /^\+?\d{10,15}$/;
 
 /* ── общие утилиты ─────────────────────────────────────────────── */
 
-const hashPassword = (password, salt) =>
-  crypto.scryptSync(String(password), salt, 64).toString('hex');
+const derivePassword = promisify(crypto.scrypt);
+const hashPassword = async (password, salt) => (await derivePassword(password, salt, 64)).toString('hex');
 
 function publicUser(u) {
   return {
@@ -45,6 +46,7 @@ function publicUser(u) {
     avatarColor: u.avatar_color ?? u.avatarColor ?? 'a',
     createdAt: u.created_at ?? u.createdAt,
     premium: !!u.premium,
+    admin: isAdmin(u),
   };
 }
 
@@ -131,7 +133,8 @@ async function createSession(token, userId) {
 
 async function deleteSession(token) {
   if (useSupabase) {
-    await db().from('auth_sessions').delete().eq('token', token);
+    const { error } = await db().from('auth_sessions').delete().eq('token', token);
+    if (error) throw new Error(error.message);
     return;
   }
   const sessions = readJson(SESSIONS_FILE, { sessions: {} });
@@ -170,10 +173,35 @@ function writeJson(file, data) {
 
 /* ── middleware ───────────────────────────────────────────────── */
 
-export async function authUser(req) {
+const SESSION_COOKIE = 'sportchat_session';
+const adminIds = new Set((process.env.SPORTCHAT_ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean));
+export const isAdmin = user => !!user && adminIds.has(user.id);
+
+function sessionToken(req, cookieOnly = false) {
   const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  return userByToken(token);
+  if (!cookieOnly && header.startsWith('Bearer ')) {
+    const token = header.slice(7);
+    return /^[a-f0-9]{64}$/.test(token) ? token : null;
+  }
+  const cookie = (req.headers.cookie || '').split(';').map(s => s.trim())
+    .find(s => s.startsWith(SESSION_COOKIE + '='));
+  const token = cookie?.slice(SESSION_COOKIE.length + 1);
+  return /^[a-f0-9]{64}$/.test(token || '') ? token : null;
+}
+
+function cookieOptions(req) {
+  return { httpOnly: true, sameSite: 'strict', path: '/',
+    secure: process.env.SPORTCHAT_SECURE_COOKIES === '1' || !!req.secure ||
+      req.headers['x-forwarded-proto'] === 'https' };
+}
+
+export async function authUser(req, { cookieOnly = false } = {}) {
+  return userByToken(sessionToken(req, cookieOnly));
+}
+
+function replySession(req, res, token, user) {
+  res.cookie(SESSION_COOKIE, token, { ...cookieOptions(req), maxAge: SESSION_TTL_MS });
+  res.set('Cache-Control', 'no-store').json({ ok: true, user: publicUser(user) });
 }
 
 function normalizeLogin(type, login) {
@@ -184,8 +212,25 @@ function normalizeLogin(type, login) {
 /* ── руты ─────────────────────────────────────────────────────── */
 
 /** Регистрация: { type: 'email'|'phone', login, password, name? } */
-router.post('/register', async (req, res) => {
+export const beta = betaSettings();
+export const betaInvites = createInviteStore(path.join(DATA_DIR, 'beta-invites.json'));
+const inviteError = 'Приглашение недействительно, уже использовано или просрочено. Попроси новую ссылку.';
+
+const throttleAuth = makeAuthThrottle();
+router.get('/registration', (_req, res) => res.set('Cache-Control', 'no-store').json({
+  inviteRequired:beta.required, ...(beta.unique ? { uniqueInvites:true } : {}),
+}));
+router.post('/invitation/check', throttleAuth, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!beta.unique || !betaInvites.check(req.body?.invite)) return res.status(403).json({ error:inviteError });
+  return res.json({ valid:true });
+});
+
+router.post('/register', throttleAuth, async (req, res) => {
   try {
+    if (beta.required && !(beta.unique ? betaInvites.check(req.body?.invite) : inviteAllowed(req.body?.invite, beta.invite))) {
+      return res.status(403).json({ error:beta.unique ? inviteError : 'Для регистрации в закрытой бете нужен действующий код приглашения.' });
+    }
     const type = req.body?.type === 'phone' ? 'phone' : 'email';
     const login = normalizeLogin(type, req.body?.login);
     const password = String(req.body?.password || '');
@@ -193,35 +238,44 @@ router.post('/register', async (req, res) => {
 
     if (type === 'email' && !EMAIL_RE.test(login)) return res.status(400).json({ error: 'Некорректный email' });
     if (type === 'phone' && !PHONE_RE.test(login)) return res.status(400).json({ error: 'Некорректный телефон (10–15 цифр, можно с +)' });
+    if (login.length > 254 || password.length > 256) return res.status(400).json({ error: 'Логин или пароль слишком длинный' });
     if (password.length < 6) return res.status(400).json({ error: 'Пароль — минимум 6 символов' });
 
     if (await findUserByLogin(login)) {
       return res.status(409).json({ error: 'Такой ' + (type === 'email' ? 'email' : 'телефон') + ' уже зарегистрирован' });
     }
     const salt = crypto.randomBytes(16).toString('hex');
-    const user = await insertUser({ provider: type, login, name, passHash: hashPassword(password, salt), salt });
+    const passHash = await hashPassword(password, salt);
+    const claim = beta.unique ? betaInvites.reserve(req.body?.invite) : null;
+    if (beta.unique && !claim) return res.status(403).json({ error:inviteError });
+    const user = await insertUser({ provider: type, login, name, passHash, salt });
+    // If creating the account returns an ambiguous error, leave the link spent/reserved
+    // rather than authorizing another sign-up with it.
+    if (claim) betaInvites.consume(claim, user.id);
     const token = crypto.randomBytes(32).toString('hex');
     await createSession(token, user.id);
-    res.json({ ok: true, token, user: publicUser(user) });
+    replySession(req, res, token, user);
   } catch (e) {
-    res.status(e.message.includes('уже зарегистрирован') ? 409 : 500).json({ error: e.message });
+    if (e.message.includes('уже зарегистрирован')) return res.status(409).json({ error:e.message });
+    res.status(500).json({ error:'Не удалось создать аккаунт. Если ошибка повторится, попроси новую ссылку у организатора.' });
   }
 });
 
 /** Вход: { login, password } — тип определяется автоматически */
-router.post('/login', async (req, res) => {
+router.post('/login', throttleAuth, async (req, res) => {
   try {
     const raw = String(req.body?.login || '').trim();
     const login = raw.includes('@') ? raw.toLowerCase() : (raw.startsWith('+') ? raw : `+${raw}`).replace(/^\+\+/, '+');
     const password = String(req.body?.password || '');
+    const denied = () => res.status(401).json({ error: 'Неверный логин или пароль' });
+    if (login.length > 254 || password.length > 256) return denied();
     const user = await findUserByLogin(login) || (raw.toLowerCase() !== login ? await findUserByLogin(raw.toLowerCase()) : null);
-    if (!user) return res.status(401).json({ error: 'Пользователь не найден' });
-    const hash = hashPassword(password, user.salt ?? '');
-    const ok = crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(user.pass_hash ?? user.passHash ?? ''));
-    if (!ok) return res.status(401).json({ error: 'Неверный пароль' });
+    const hash = Buffer.from(await hashPassword(password, user?.salt ?? 'sportchat-fallback-salt'));
+    const expected = Buffer.from(user?.pass_hash ?? user?.passHash ?? '');
+    if (expected.length !== hash.length || !crypto.timingSafeEqual(hash, expected)) return denied();
     const token = crypto.randomBytes(32).toString('hex');
     await createSession(token, user.id);
-    res.json({ ok: true, token, user: publicUser(user) });
+    replySession(req, res, token, user);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -229,17 +283,25 @@ router.post('/login', async (req, res) => {
 
 /** Выход */
 router.post('/logout', async (req, res) => {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (token) await deleteSession(token);
-  res.json({ ok: true });
+  try {
+    const tokens = new Set([sessionToken(req), sessionToken(req, true)]);
+    for (const token of tokens) if (token) await deleteSession(token);
+    res.clearCookie(SESSION_COOKIE, cookieOptions(req));
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ error: 'Не удалось закрыть сессию. Повтори попытку.' });
+  }
 });
 
 /** Текущий пользователь */
 router.get('/me', async (req, res) => {
-  const user = await authUser(req);
-  if (!user) return res.status(401).json({ error: 'Не авторизован' });
-  res.json({ ok: true, user: publicUser(user) });
+  try {
+    const user = await authUser(req);
+    if (!user) return res.status(401).json({ error: 'Не авторизован' });
+    res.set('Cache-Control', 'no-store').json({ ok: true, user: publicUser(user) });
+  } catch {
+    res.status(503).json({ error: 'Вход временно недоступен' });
+  }
 });
 
 /** Смена имени */

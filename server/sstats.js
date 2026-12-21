@@ -82,7 +82,7 @@ function listRoute(filters, { maxGames = 2000, ttlMs = 60_000 }) {
   return async (req, res) => {
     const apiKey = loadApiKey();
     if (!apiKey) {
-      return res.status(501).json({ error: 'Ключ SStats не настроен: положи data/sstats-key.json {"apikey":"…"} или задай SSTATS_API_KEY' });
+      return res.status(501).json({ error: 'Реальные данные пока недоступны на этом стенде' });
     }
     const tz = Math.min(Math.max(parseInt(req.query.tz, 10) || 3, -12), 12);
     const refresh = req.query.refresh === '1';

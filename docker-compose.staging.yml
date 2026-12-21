@@ -1,0 +1,48 @@
+name: sportchat-staging
+
+services:
+  sportchat:
+    build: .
+    image: sportchat:staging
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STAGING_PORT:-43779}:3777"
+    env_file:
+      - .env.staging
+    environment:
+      HOST: 0.0.0.0
+      SPORTCHAT_PORT: "3777"
+      SPORTCHAT_ORIGIN: "https://${STAGING_DOMAIN:?Set STAGING_DOMAIN}"
+      SPORTCHAT_SECURE_COOKIES: "1"
+      SPORTCHAT_CLOSED_BETA: "1"
+      SPORTCHAT_BETA_UNIQUE_INVITES: "${STAGING_UNIQUE_INVITES:-1}"
+      SPORTCHAT_DATA_DIR: /app/data
+      SPORTCHAT_WORKSPACE_DIR: /app/workspace
+      SPORTCHAT_READINESS_PROBES: "0"
+      SUPABASE_URL: ""
+      SUPABASE_SERVICE_ROLE_KEY: ""
+    volumes:
+      - staging_data:/app/data
+      - staging_workspace:/app/workspace
+      - staging_claude:/home/node/.claude
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    environment:
+      STAGING_DOMAIN: "${STAGING_DOMAIN:?Set STAGING_DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile.staging:/etc/caddy/Caddyfile:ro
+      - staging_tls:/data
+      - staging_caddy:/config
+
+volumes:
+  staging_data:
+  staging_workspace:
+  staging_claude:
+  staging_tls:
+  staging_caddy:

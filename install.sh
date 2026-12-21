@@ -14,7 +14,7 @@
 #    sudo bash install.sh --token sk-or-v1-…     # неинтерактивный
 #    sudo bash install.sh --domain chat.example.com
 #
-#  Флаги: --token --base-url --port --bind-ip --domain --basic-auth user:pass --yes
+#  Флаги: --token --base-url --port --bind-ip --domain --yes
 # ══════════════════════════════════════════════════════════════════
 set -euo pipefail
 
@@ -28,7 +28,7 @@ die()  { printf "${C_R}✗ %s${C_0}\n" "$*" >&2; exit 1; }
 banner() { printf "\n${C_B}⚡ SportChat — установка на сервер${C_0}\n\n"; }
 
 TOKEN="" BASE_URL="https://openrouter.ai/api" PORT="3777" BIND_IP="127.0.0.1"
-DOMAIN="" BASIC_AUTH="" NONINTERACTIVE=0
+DOMAIN="" NONINTERACTIVE=0
 SUPABASE_URL="" SUPABASE_KEY="" SSTATS_KEY=""
 
 usage() { grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
@@ -40,7 +40,7 @@ while [[ $# -gt 0 ]]; do
     --port)       PORT="$2"; shift 2 ;;
     --bind-ip)    BIND_IP="$2"; shift 2 ;;
     --domain)     DOMAIN="$2"; shift 2 ;;
-    --basic-auth) BASIC_AUTH="$2"; shift 2 ;;
+    --basic-auth) die "Флаг --basic-auth не поддерживается. Настрой ограничение доступа на своём reverse proxy до открытия сайта." ;;
     --supabase-url) SUPABASE_URL="$2"; shift 2 ;;
     --supabase-key) SUPABASE_KEY="$2"; shift 2 ;;
     --sstats-key) SSTATS_KEY="$2"; shift 2 ;;
@@ -157,14 +157,17 @@ docker compose up -d
 info "Жду готовности приложения…"
 ok=""
 for _ in $(seq 1 45); do
-  if curl -fs "http://127.0.0.1:${PORT}/api/meta" >/dev/null 2>&1; then ok=1; break; fi
+  if curl -fs "http://127.0.0.1:${PORT}/api/healthz" >/dev/null 2>&1; then ok=1; break; fi
   sleep 2
 done
 if [[ -z "$ok" ]]; then
   docker compose logs --tail 40
   die "Приложение не ответило — смотри логи выше"
 fi
-info "Приложение работает ✓"
+info "HTTP-сервер запущен ✓"
+if ! curl -fs "http://127.0.0.1:${PORT}/api/readyz" >/dev/null 2>&1; then
+  warn "Готовность к production ещё не подтверждена. Проверь /api/readyz и настрой зависимости по README."
+fi
 
 # ── 8. опционально: HTTPS через Caddy ────────────────────────────
 URL=""

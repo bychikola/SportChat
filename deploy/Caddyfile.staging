@@ -1,0 +1,5 @@
+{$STAGING_DOMAIN} {
+	encode gzip
+	header X-Robots-Tag "noindex, nofollow"
+	reverse_proxy sportchat:3777
+}

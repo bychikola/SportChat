@@ -5,25 +5,26 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { loadApiKey } from './sstats.js';
 import { liveSnapshot } from './match.js';
 import { markets, selection } from '../public/js/livefilters.js';
-import { outcomeFor } from './signals.js';
+import { settlementFor } from './settlement.js';
 import { fetchLiveMap, presumedFor, liveStage, fmtStart, publishIfChanged } from './live.js';
-import { authUser } from './auth.js';
-import { db, isConfigured } from './db.js';
+import { requireUser } from './access.js';
+import { DATA_DIR } from './store.js';
 
 const router = express.Router();
 const BASE = 'https://api.sstats.net';
-const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'predictions.json');
+const FILE = path.join(DATA_DIR, 'predictions.json');
+router.use(requireUser, (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 function readAll() {
   try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return { version: 1, seqNext: 1, predictions: [] }; }
 }
 function writeAll(list) {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(list, null, 2), 'utf8');
+  fs.writeFileSync(FILE + '.tmp', JSON.stringify(list, null, 2), { mode: 0o600 });
+  fs.renameSync(FILE + '.tmp', FILE);
 }
 
 /* ── Live-движок (PLAN-COUPONS К1): счёт/минута + досрочный расчёт ── */
@@ -88,14 +89,11 @@ async function autoCheck(list, liveMap) {
     } catch { /* сетевой сбой — попробуем в следующий раз */ }
     console.error(`[coupons] ${gid}: status=${game?.status} (${game?.statusName}) ${game?.homeResult}:${game?.awayResult}`);
     if (!game) continue;
-    const cancelled = [14, 15].includes(Number(game.status));
-    if (!cancelled && (![8, 9, 10].includes(Number(game.status)) ||
-        game.homeResult == null || game.awayResult == null)) continue;
     for (const p of list.predictions) {
       for (const leg of p.legs || []) {
         if (String(leg.gameId) !== String(gid) || (leg.status !== 'pending' && leg.status !== 'live')) continue;
-        const res = cancelled ? 'void' : outcomeFor(leg.key, game);
-        if (res) { leg.status = res; leg.score = cancelled ? '—' : `${game.homeResult}:${game.awayResult}`; leg.live = null; }
+        const result = settlementFor(leg.key, game);
+        if (result) { leg.status = result.status; leg.score = result.score; leg.live = null; }
         if (!leg.start) leg.start = fmtStart(game.date);
       }
     }
@@ -132,11 +130,11 @@ async function backfillStarts(list, apiKey) {
   return changed;
 }
 
-/** Общий тик: live + финал + статусы купонов (вызывается по таймеру и на GET). */
+/** Общий тик: live + финал + статусы купонов (вызывается по таймеру). */
 async function tick() {
   const list = readAll();
   const apiKey = loadApiKey();
-  if (!apiKey) return;
+  if (!apiKey || !list.predictions.some(p => ['live', 'pending'].includes(p.status))) return;
   let liveMap = null;
   try { liveMap = await fetchLiveMap(apiKey); } catch { /* старые данные останутся */ }
   if (liveMap) await enrichLive(list, apiKey);
@@ -156,53 +154,8 @@ async function tick() {
   publishIfChanged({ predictions: [...list.predictions].reverse() });
 }
 
-/* ── К5: Supabase-зеркало купонов (coupons + coupon_legs) ── */
-const useDb = isConfigured();
-
-async function persist(list) {
-  writeAll(list); // JSON — рабочий кэш и фолбэк
-  if (!useDb) return;
-  try {
-    const rows = list.predictions.map((p) => ({
-      id: p.id,
-      user_id: p.userId || null,
-      type: (p.legs || []).length > 1 ? 'express' : 'prediction',
-      amount: p.amount ?? null,
-      odds: p.odds ?? null,
-      fair: p.fair ?? null,
-      ev: p.ev ?? null,
-      probability: p.probability ?? null,
-      risk: p.risk || null,
-      source: p.source || null,
-      status: p.status || 'pending',
-      created_at: p.createdAt || new Date().toISOString(),
-    }));
-    const legs = list.predictions.flatMap((p) => (p.legs || []).map((l) => ({
-      coupon_id: p.id,
-      game_id: String(l.gameId || ''),
-      match: l.match || null,
-      market: l.market || null,
-      key: l.key || null,
-      pick: l.pick || null,
-      odds: l.odds ?? 1,
-      start: l.start || null,
-      status: l.status || 'pending',
-      score: l.score || null,
-      live_score: l.live?.score || null,
-      live_minute: l.live?.minute ?? null,
-      presumed: l.presumed || null,
-    })));
-    await db().from('coupons').upsert(rows);
-    await db().from('coupon_legs').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-    if (legs.length) await db().from('coupon_legs').insert(legs);
-    // удаляем купоны, исчезнувшие из JSON
-    const { data: existing } = await db().from('coupons').select('id');
-    const gone = (existing || []).map((x) => x.id).filter((id) => !rows.some((r) => r.id === id));
-    if (gone.length) await db().from('coupons').delete().in('id', gone);
-  } catch (e) {
-    console.error('[coupons] supabase sync:', e?.message || e);
-  }
-}
+// Single-instance beta: the mounted volume is the source of truth.
+function persist(list) { writeAll(list); }
 
 /* ── сериализация мутаций: тикер/POST/DELETE не перетирают друг друга ── */
 let storeChain = Promise.resolve();
@@ -213,9 +166,8 @@ function withStore(fn) {
 }
 
 router.get('/', async (req, res) => {
-  try { await withStore(tick); } catch { /* тикер не критичен для ответа */ }
   const list = readAll();
-  res.json({ ok: true, predictions: [...list.predictions].reverse() });
+  res.json({ ok: true, predictions: list.predictions.filter(p => p.userId === req.user.id).reverse().map(({ userId, requestId, ...p }) => p) });
 });
 
 // Только учёт внутри SportChat. Клиент подтверждает показанную котировку,
@@ -234,8 +186,7 @@ router.post('/live', async (req, res) => {
   }
   const apiKey = loadApiKey();
   if (!apiKey) return res.status(409).json({ error: 'В деморежиме live-ставки недоступны.' });
-  let userId = null;
-  try { userId = (await authUser(req))?.id || null; } catch { /* локальная сессия */ }
+  const userId = req.user.id;
   const findExisting = list => list.predictions.find(p => p.requestId === requestId && p.userId === userId);
   const existing = findExisting(readAll());
   if (existing) return res.json({ ok: true, id: existing.id });
@@ -280,8 +231,7 @@ router.post('/', async (req, res) => {
   const legs = Array.isArray(b.legs) ? b.legs : [];
   if (legs.length < 1) return res.status(400).json({ error: 'Нужна хотя бы одна нога прогноза' });
   // К5: user_id — серверно из Bearer-токена, клиентскому полю не верим
-  let authedId = null;
-  try { authedId = (await authUser(req))?.id || null; } catch { /* аноним */ }
+  const authedId = req.user.id;
   const clean = legs.slice(0, 12).map((l) => ({
     gameId: String(l.gameId || '').replace(/[^\d]/g, ''),
     match: String(l.match || '').slice(0, 160),
@@ -326,7 +276,7 @@ router.delete('/:id', async (req, res) => {
   await withStore(async () => {
     const list = readAll();
     const before = list.predictions.length;
-    list.predictions = list.predictions.filter((p) => p.id !== req.params.id);
+    list.predictions = list.predictions.filter(p => p.id !== req.params.id || p.userId !== req.user.id);
     ok = list.predictions.length !== before;
     if (ok) await persist(list);
   });
@@ -336,10 +286,12 @@ router.delete('/:id', async (req, res) => {
 
 // тикер в общей очереди: каждые 20 сек
 let lastTick = 0;
+let ticking = false;
 setInterval(() => {
-  if (Date.now() - lastTick < 18_000) return;
+  if (ticking || Date.now() - lastTick < 18_000) return;
+  ticking = true;
   lastTick = Date.now();
-  withStore(tick).catch((e) => console.error('[coupons] tick:', e?.message || e));
-}, 20_000);
+  withStore(tick).catch(() => console.error('[coupons] update failed')).finally(() => { ticking = false; });
+}, 20_000).unref();
 
 export default router;

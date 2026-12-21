@@ -19,7 +19,7 @@ COPY sstats_mcp ./sstats_mcp
 
 # непривилегированный пользователь node (uid 1000, уже есть в образе);
 # HOME — для ~/.claude (сессии, плагины, транскрипты)
-RUN mkdir -p /home/node/.claude \
+RUN mkdir -p /home/node/.claude /app/data \
  && chown -R node:node /app /home/node/.claude
 USER node
 
@@ -31,7 +31,7 @@ EXPOSE 3777
 VOLUME ["/home/node/.claude"]
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=5 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.SPORTCHAT_PORT||3777)+'/api/meta').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.SPORTCHAT_PORT||3777)+'/api/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "server/index.js"]

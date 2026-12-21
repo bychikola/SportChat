@@ -684,6 +684,8 @@ body.coupons-open .composer-wrap { display: none; }
 .mini-icon:hover { color: var(--flut); }
 .mini-icon svg { width: 14px; height: 14px; }
 
+#sessionStatus:empty { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+#refreshSessions.is-loading { opacity: .7; }
 .session-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; margin: 0 -6px; padding: 0 6px; }
 .sess-item {
   position: relative;
@@ -697,6 +699,9 @@ body.coupons-open .composer-wrap { display: none; }
   content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px;
   background: var(--flut); border-radius: 2px;
 }
+.session-list .sess-item { padding: 0; cursor: default; }
+.sess-open { display: grid; gap: 1px; min-width: 0; min-height: 44px; align-content: center; padding: 8px 50px 8px 11px; border: 0; border-radius: inherit; background: none; color: inherit; text-align: left; cursor: pointer; }
+.sess-open:focus-visible { outline-offset: -2px; }
 .sess-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-meta { display: flex; gap: 8px; font-family: var(--f-mono); font-size: 9.5px; color: var(--faint); }
 .sess-del {

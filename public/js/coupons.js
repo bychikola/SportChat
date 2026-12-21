@@ -167,7 +167,14 @@ ${legsTxt}
       ]);
       render({ expressCoupons: preds.predictions || [], singleCoupons: sigs.signals || [] });
     } catch (e) {
-      $('#couponsList').innerHTML = `<div class="empty-note">Не удалось загрузить купоны: ${esc(e.message)}</div>`;
+      const box = $('#couponsList');
+      if (e.status === 401) {
+        box.innerHTML = '<div class="empty-note cp-guest"><p>Войди, чтобы увидеть свои купоны. Они доступны только тебе.</p><button type="button" class="btn-primary">Войти</button></div>';
+        box.querySelector('button').addEventListener('click', () => document.querySelector('#profileBtn')?.click());
+      } else if (!silent) {
+        box.innerHTML = '<div class="empty-note cp-guest"><p>Купоны сейчас недоступны.</p><button type="button" class="btn-secondary">Повторить</button></div>';
+        box.querySelector('button').addEventListener('click', () => load());
+      }
     }
   }
 

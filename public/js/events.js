@@ -2,6 +2,7 @@
  * и кнопки отправки матча в чат (в чат / быстрый анализ / полный разбор). */
 
 import { $, esc, toast, openModal } from './util.js';
+import { personalStorage } from './account-storage.js';
 import { api } from './api.js';
 
 const TZ = Math.round(-new Date().getTimezoneOffset() / 60);
@@ -484,10 +485,17 @@ export function createEvents({ chat }) {
   let accStats = null; // статистика сигналов из /api/signals
 
   /* избранное: команда и лига (Фаза A плана профилей) */
-  const fromLS = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
+  const fromLS = (k) => { try { return JSON.parse(personalStorage.getItem(k) || 'null'); } catch { return null; } };
   let favTeam = fromLS('sc_favTeam');      // {id, name}
   let favLeague = fromLS('sc_favLeague');  // {key, name}
-  let favOnly = localStorage.getItem('sc_favOnly') === '1';
+  let favOnly = personalStorage.getItem('sc_favOnly') === '1';
+
+  document.addEventListener('sportchat:storage-scope', () => {
+    favTeam = fromLS('sc_favTeam');
+    favLeague = fromLS('sc_favLeague');
+    favOnly = personalStorage.getItem('sc_favOnly') === '1';
+    if (isOpen()) render();
+  });
 
   function isFavGame(g) {
     if (favTeam && (g.homeTeam?.id === favTeam.id || g.awayTeam?.id === favTeam.id)) return true;
@@ -1020,13 +1028,13 @@ export function createEvents({ chat }) {
 
   favTeamInput.addEventListener('change', () => {
     const name = favTeamInput.value.trim();
-    if (!name) { favTeam = null; localStorage.removeItem('sc_favTeam'); render(); return; }
+    if (!name) { favTeam = null; personalStorage.removeItem('sc_favTeam'); render(); return; }
     // точное совпадение с командой из загруженных матчей
     for (const g of allGames()) {
       for (const t of [g.homeTeam, g.awayTeam]) {
         if (t?.name === name && t.id != null) {
           favTeam = { id: t.id, name };
-          localStorage.setItem('sc_favTeam', JSON.stringify(favTeam));
+          personalStorage.setItem('sc_favTeam', JSON.stringify(favTeam));
           toast(`Избранная команда: ${name}`, 'ok', 2400);
           render();
           return;
@@ -1041,21 +1049,21 @@ export function createEvents({ chat }) {
     const v = favLeagueSel.value;
     if (!v) {
       favLeague = null;
-      localStorage.removeItem('sc_favLeague');
+      personalStorage.removeItem('sc_favLeague');
       render();
       return;
     }
     const l = buildLeagues().find((x) => String(x.key) === v);
     if (!l) return;
     favLeague = { key: l.key, name: l.name };
-    localStorage.setItem('sc_favLeague', JSON.stringify(favLeague));
+    personalStorage.setItem('sc_favLeague', JSON.stringify(favLeague));
     toast(`Избранная лига: ${l.name}`, 'ok', 2400);
     render();
   });
 
   $('#favOnlyBtn').addEventListener('click', () => {
     favOnly = !favOnly;
-    localStorage.setItem('sc_favOnly', favOnly ? '1' : '0');
+    personalStorage.setItem('sc_favOnly', favOnly ? '1' : '0');
     renderFavCard();
     render();
   });
@@ -1064,9 +1072,9 @@ export function createEvents({ chat }) {
     favTeam = null;
     favLeague = null;
     favOnly = false;
-    localStorage.removeItem('sc_favTeam');
-    localStorage.removeItem('sc_favLeague');
-    localStorage.removeItem('sc_favOnly');
+    personalStorage.removeItem('sc_favTeam');
+    personalStorage.removeItem('sc_favLeague');
+    personalStorage.removeItem('sc_favOnly');
     renderFavCard();
     render();
     toast('Избранное сброшено', 'ok', 2000);

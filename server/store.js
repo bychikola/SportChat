@@ -4,8 +4,8 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const WORKSPACE = path.join(ROOT, 'workspace');
-export const DATA_DIR = path.join(ROOT, 'data');
+export const WORKSPACE = path.resolve(process.env.SPORTCHAT_WORKSPACE_DIR || path.join(ROOT, 'workspace'));
+export const DATA_DIR = path.resolve(process.env.SPORTCHAT_DATA_DIR || path.join(ROOT, 'data'));
 export const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 
 const CLAUDE_DIR = () => path.join(WORKSPACE, '.claude');
@@ -136,42 +136,63 @@ export function ensureWorkspace() {
 
 /* ---------- sessions index ---------- */
 
-export function readSessions() {
+function sessionIndex() {
   try {
-    return JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
-  } catch {
-    return [];
+    const list = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
+    if (!Array.isArray(list)) throw new Error('Invalid session index');
+    return list;
+  } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw e;
   }
 }
 
-export function saveSession(sessionId, title, model) {
-  const list = readSessions();
+function writeSessionIndex(list) {
+  const tmp = SESSIONS_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, SESSIONS_FILE);
+}
+
+export const validSessionId = id => typeof id === 'string' && /^[a-f0-9-]{8,64}$/i.test(id);
+
+export function readSessions(userId) {
+  if (!userId) return [];
+  return sessionIndex().filter(s => s.userId === userId && !s.deletedAt)
+    .map(({ id, title, createdAt, updatedAt, tier }) => ({ id, title, createdAt, updatedAt, tier }));
+}
+
+export function ownsSession(userId, id) {
+  return !!userId && validSessionId(id) &&
+    sessionIndex().some(s => s.id === id && s.userId === userId && !s.deletedAt);
+}
+
+export function saveSession(userId, id, title, tier, { create = false } = {}) {
+  if (!userId || !validSessionId(id)) return false;
+  const list = sessionIndex();
   const now = Date.now();
-  const existing = list.find((s) => s.id === sessionId);
+  const existing = list.find(s => s.id === id);
   if (existing) {
+    if (existing.userId !== userId || existing.deletedAt) return false;
     existing.updatedAt = now;
-    if (model) existing.model = model;
+    existing.tier = tier;
   } else {
-    list.unshift({ id: sessionId, title: title || 'Разбор', model: model || null, createdAt: now, updatedAt: now });
+    if (!create) return false;
+    list.unshift({ id, userId, title: title || 'Разбор', tier, createdAt: now, updatedAt: now });
   }
-  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(list, null, 2));
-  return existing || list[0];
+  writeSessionIndex(list);
+  return true;
 }
 
-export function deleteSession(sessionId) {
-  // id приходит из запроса — оставляем только безопасные символы (сравнение с JSON)
-  const safeId = String(sessionId || '').replace(/[^a-zA-Z0-9_-]/g, '');
-  const list = readSessions().filter((s) => s.id !== safeId);
-  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(list, null, 2));
-}
-
-export function touchSession(sessionId, patch) {
-  const list = readSessions();
-  const s = list.find((x) => x.id === sessionId);
-  if (!s) return null;
-  Object.assign(s, patch);
-  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(list, null, 2));
-  return s;
+export function deleteSession(userId, id) {
+  if (!userId || !validSessionId(id)) return false;
+  const list = sessionIndex();
+  const row = list.find(s => s.id === id && s.userId === userId && !s.deletedAt);
+  if (!row) return false;
+  // Tombstone prevents a finishing request from restoring deleted history.
+  row.deletedAt = Date.now();
+  row.title = '';
+  writeSessionIndex(list);
+  return true;
 }
 
 /* ---------- mcp ---------- */
@@ -452,16 +473,23 @@ export function readPluginStore() {
 
 /* ---------- transcript replay ---------- */
 
-export function findTranscriptFile(sessionId) {
+export function agentHome(userId) {
+  if (typeof userId !== 'string' || !/^[a-f0-9-]{36}$/i.test(userId)) throw new Error('Invalid user ID');
+  return path.join(DATA_DIR, 'agent-users', userId);
+}
+
+function findTranscriptFile(userId, sessionId) {
   // sessionId приходит из запроса и интерполируется в путь — только UUID-подобные
   if (!/^[a-f0-9-]{8,64}$/i.test(String(sessionId || ''))) return null;
-  const projectsRoot = path.join(os.homedir(), '.claude', 'projects');
+  const projectsRoot = path.join(agentHome(userId), 'projects');
   if (!fs.existsSync(projectsRoot)) return null;
   const enc = WORKSPACE.replace(/[^A-Za-z0-9]/g, '-');
   const candidates = [path.join(projectsRoot, enc, `${sessionId}.jsonl`)];
-  candidates.push(...fs.readdirSync(projectsRoot)
-    .filter((d) => d.endsWith('SportChat-workspace'))
-    .map((d) => path.join(projectsRoot, d, `${sessionId}.jsonl`)));
+  // The SDK names project directories after the absolute workspace path.
+  // A restore can move the app, while ownership still belongs to the same user.
+  candidates.push(...fs.readdirSync(projectsRoot, { withFileTypes:true })
+    .filter(entry => entry.isDirectory() && entry.name !== enc)
+    .map(entry => path.join(projectsRoot, entry.name, `${sessionId}.jsonl`)));
   for (const f of candidates) {
     if (fs.existsSync(f)) return f;
   }
@@ -469,8 +497,9 @@ export function findTranscriptFile(sessionId) {
 }
 
 /** Simplified transcript of a stored session for replay in the chat UI. */
-export function readTranscript(sessionId) {
-  const file = findTranscriptFile(sessionId);
+export function readTranscript(userId, sessionId) {
+  if (!ownsSession(userId, sessionId)) return null;
+  const file = findTranscriptFile(userId, sessionId);
   if (!file) return null;
   const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
   const items = [];
